@@ -548,7 +548,12 @@ async function searchItems(raw, o) {
   const toks = String(raw || '').trim().split(/\s+/).filter(Boolean).slice(0, 6).map(arNorm).filter(Boolean);
   const qf = arNorm(raw || '');
   const base = ["col='items'", 'NOT deleted'];
-  if (o.low) base.push(`(data->>'min')::numeric>0 AND (data->>'stock')::numeric<=(data->>'min')::numeric`);
+  if (o.low) base.push(`(
+    (COALESCE(NULLIF(data->>'min','')::numeric,0)>0 AND COALESCE(NULLIF(data->>'stock','')::numeric,0)<=COALESCE(NULLIF(data->>'min','')::numeric,0))
+    OR EXISTS (SELECT 1 FROM docs st WHERE st.col='istats' AND st.id=docs.id
+      AND COALESCE(NULLIF(st.data->>'q30','')::numeric,0) > 0
+      AND COALESCE(NULLIF(docs.data->>'stock','')::numeric,0) <= COALESCE(NULLIF(st.data->>'q30','')::numeric,0)*0.5)
+  )`);
   if (o.instock) base.push(`COALESCE(NULLIF(data->>'stock','')::numeric,0) > 0`);
   const B = base.join(' AND ');
   if (!toks.length) {
@@ -1221,18 +1226,39 @@ app.get('/api/dead-stock', auth, async (req, res) => {
 app.get('/api/stock-summary', auth, async (_req, res) => {
   try {
     const out = await memo('stock', 60000, async () => {
+    // حد الطلب في Genius غالبًا صفر لكل الأصناف، فنحسب "تحت الحد" من معدل الاستهلاك الفعلي:
+    // صنف يُعتبر ناقص لو بيتباع (مبيعات ٣٠ يوم > 0) ورصيده أقل من تغطية ~١٥ يوم (q30*0.5)،
+    // أو لو له حد طلب يدوي محدد ورصيده وصله. COVER=0.5 يعني نصف مبيعات الشهر = ١٥ يوم.
+    const LOW = `(
+      (COALESCE(NULLIF(i.data->>'min','')::numeric,0)>0
+        AND COALESCE(NULLIF(i.data->>'stock','')::numeric,0) <= COALESCE(NULLIF(i.data->>'min','')::numeric,0))
+      OR (COALESCE(NULLIF(st.data->>'q30','')::numeric,0) > 0
+        AND COALESCE(NULLIF(i.data->>'stock','')::numeric,0) <= COALESCE(NULLIF(st.data->>'q30','')::numeric,0)*0.5)
+    )`;
     const s = await pool.query(
       `SELECT count(*)::int AS items,
         COALESCE(SUM(COALESCE(NULLIF(i.data->>'stock','')::numeric,0) * COALESCE(NULLIF(st.data->>'avg_cost','')::numeric,0)),0) AS stock_value,
         COALESCE(SUM(COALESCE(NULLIF(i.data->>'stock','')::numeric,0) * COALESCE(NULLIF(i.data->>'sell','')::numeric,0)),0) AS stock_sell,
-        COUNT(*) FILTER (WHERE COALESCE(NULLIF(i.data->>'min','')::numeric,0)>0 AND COALESCE(NULLIF(i.data->>'stock','')::numeric,0)<=COALESCE(NULLIF(i.data->>'min','')::numeric,0))::int AS low_count
+        COUNT(*) FILTER (WHERE ${LOW})::int AS low_count
        FROM docs i LEFT JOIN docs st ON st.col='istats' AND st.id=i.id
        WHERE i.col='items' AND NOT i.deleted`);
     const low = await pool.query(
-      `SELECT id,data FROM docs WHERE col='items' AND NOT deleted
-        AND (data->>'min')::numeric>0 AND (data->>'stock')::numeric<=(data->>'min')::numeric
-       ORDER BY (data->>'stock')::numeric ASC LIMIT 12`);
-    return Object.assign({}, s.rows[0], { low: low.rows.map(r => Object.assign({ id: r.id }, r.data)) });
+      `SELECT i.id,
+         i.data->>'name' AS name, i.data->>'name_ar' AS name_ar, i.data->>'vendor' AS vendor,
+         COALESCE(NULLIF(i.data->>'stock','')::numeric,0) AS stock,
+         GREATEST(COALESCE(NULLIF(i.data->>'min','')::numeric,0),
+                  CEIL(COALESCE(NULLIF(st.data->>'q30','')::numeric,0)*0.5)) AS min,
+         COALESCE(NULLIF(st.data->>'q30','')::numeric,0) AS q30
+       FROM docs i LEFT JOIN docs st ON st.col='istats' AND st.id=i.id
+       WHERE i.col='items' AND NOT i.deleted AND ${LOW}
+       ORDER BY (COALESCE(NULLIF(i.data->>'stock','')::numeric,0)
+                 / NULLIF(COALESCE(NULLIF(st.data->>'q30','')::numeric,0),0)) ASC NULLS LAST,
+                COALESCE(NULLIF(i.data->>'stock','')::numeric,0) ASC
+       LIMIT 12`);
+    return Object.assign({}, s.rows[0], { low: low.rows.map(r => ({
+      id: r.id, name: r.name, name_ar: r.name_ar, vendor: r.vendor,
+      stock: +r.stock || 0, min: +r.min || 0, q30: +r.q30 || 0,
+    })) });
     });
     res.json(out);
   } catch (e) { res.status(500).json({ error: 'stock', detail: e.message }); }
