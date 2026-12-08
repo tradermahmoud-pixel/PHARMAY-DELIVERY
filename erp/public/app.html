@@ -49,8 +49,9 @@ nav{background:linear-gradient(180deg,var(--side2),var(--side));color:#D9E6E1;di
 .nav .u .av{width:34px;height:34px;border-radius:50%;background:var(--brand);display:grid;place-items:center;color:#fff;font-weight:700;flex:0 0 auto}
 .nav .u .nm{font-size:13px;line-height:1.3;overflow:hidden}
 .nav .u .nm b{display:block;color:#fff;font-weight:600;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-.nav .u button{margin-inline-start:auto;background:none;border:0;color:#8EA7A0;padding:6px;border-radius:8px}
-.nav .u button:hover{color:#fff;background:rgba(255,255,255,.08)}
+.nav .u button{margin-inline-start:auto;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);color:#cfdedb;padding:6px 10px;border-radius:8px;display:inline-flex;align-items:center;gap:6px;font:600 12.5px "IBM Plex Sans Arabic";cursor:pointer}
+.nav .u button svg{width:16px;height:16px}
+.nav .u button:hover{color:#fff;background:rgba(239,68,68,.22);border-color:rgba(239,68,68,.5)}
 
 main{display:flex;flex-direction:column;min-width:0;min-height:0;height:100%}
 .top{display:flex;align-items:center;gap:14px;padding:14px 22px;border-bottom:1px solid var(--line);background:var(--surface)}
@@ -357,7 +358,7 @@ function buildNav(){
     h+=`<a href="#" class="${route===r.k?'on':''}" onclick="go('${r.k}');return false">${icon(r.i)}<span>${r.t}</span></a>`;
   }
   const nm=(ME&&ME.name)||'مستخدم';
-  h+=`<div class="spacer"></div><div class="u"><span class="av">${esc(nm[0]||'؟')}</span><div class="nm"><b>${esc(nm)}</b><span style="color:#8EA7A0;font-size:11.5px">${ME&&ME.owner?'مدير':'كاشير'}</span></div><button onclick="MZ.logout()" title="خروج">${icon('out')}</button></div>`;
+  h+=`<div class="spacer"></div><div class="u"><span class="av">${esc(nm[0]||'؟')}</span><div class="nm"><b>${esc(nm)}</b><span style="color:#8EA7A0;font-size:11.5px">${ME&&ME.owner?'مدير':'كاشير'}</span></div><button class="logout-btn" onclick="MZ.logout()" title="تسجيل الخروج">${icon('out')}<span>خروج</span></button></div>`;
   $('#nav').innerHTML=h;
 }
 
