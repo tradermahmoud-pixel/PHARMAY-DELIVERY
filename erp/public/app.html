@@ -298,7 +298,7 @@ const IC={
   chk:'<path d="M20 6L9 17l-5-5"/>',
   bill:'<path d="M6 2h12v20l-3-2-3 2-3-2-3 2zM9 7h6M9 11h6M9 15h4"/>',
 };
-const icon=(k,w)=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" ${w?`width=${w} height=${w}`:''}>${IC[k]||''}</svg>`;
+const icon=(k,w)=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width=${w||18} height=${w||18} style="flex:0 0 auto;max-width:100%">${IC[k]||''}</svg>`;
 
 /* ============================= data layer ============================= */
 let DB,USER,ME;
