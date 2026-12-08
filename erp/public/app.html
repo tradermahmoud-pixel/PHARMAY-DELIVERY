@@ -884,6 +884,7 @@ function vPurch(v){
       <button class="${purchTab==='po'?'on':''}" onclick="purchTab='po';vPurch($('#view'))">${icon('cart')} أوامر الشراء${poCart.length?` <span class="pill g" style="padding:1px 6px">${num(poCart.length)}</span>`:''}</button>
       <button class="${purchTab==='consume'?'on':''}" onclick="purchTab='consume';vPurch($('#view'))">${icon('dash')} معدلات الاستهلاك</button>
       <button class="${purchTab==='dead'?'on':''}" onclick="purchTab='dead';vPurch($('#view'))">${icon('warn')} الراكد</button>
+      <button class="${purchTab==='import'?'on':''}" onclick="purchTab='import';vPurch($('#view'))">${icon('bill')} استيراد فاتورة</button>
       <button class="${purchTab==='bills'?'on':''}" onclick="purchTab='bills';vPurch($('#view'))">${icon('bill')} فواتير الشرا</button>
     </div>
   </div>
@@ -892,8 +893,161 @@ function vPurch(v){
   else if(purchTab==='po'){renderPO();if(poData===null)loadPO();}
   else if(purchTab==='consume'){renderConsume();if(consData===null)loadConsume();}
   else if(purchTab==='dead'){renderDead();if(deadData===null)loadDead();}
+  else if(purchTab==='import'){renderImport();}
   else renderPurchBills();
 }
+/* ================= استيراد فاتورة المورد (إكسيل / لصق) ================= */
+let impRaw=[], impHeaderRow=true, impMap={name:-1,pub:-1,qty:-1,pur:-1,disc:-1,exp:-1}, impResult=null, impBusy=false, impVendor='';
+const IMP_FIELDS=[['name','اسم الصنف','مطلوب'],['pub','سعر الجمهور (الجبري)','مطلوب'],['qty','الكمية','مطلوب'],['pur','سعر الشرا','اختياري'],['disc','الخصم٪','اختياري'],['exp','الصلاحية','اختياري']];
+
+function renderImport(){
+  const b=$('#purchBody');if(!b)return;
+  if(impResult){return renderImportReview();}
+  const ncol=impRaw.length?Math.max(...impRaw.map(r=>r.length)):0;
+  const colOpts=i=>`<option value="-1">— لا شيء —</option>`+Array.from({length:ncol},(_,c)=>`<option value="${c}" ${impMap[i.k]===c?'selected':''}>${esc(impHeaderRow&&impRaw[0]&&impRaw[0][c]!=null&&String(impRaw[0][c]).trim()?String(impRaw[0][c]).trim():'عمود '+(c+1))}</option>`).join('');
+  const preview=impRaw.length?`<div class="card" style="padding:0;margin-top:12px"><div class="tbl-wrap" style="max-height:230px"><table class="tbl" style="font-size:12.5px">
+    <tbody>${impRaw.slice(0,6).map((r,ri)=>`<tr${ri===0&&impHeaderRow?' style="background:var(--surface-2);font-weight:700"':''}>${Array.from({length:ncol},(_,c)=>`<td>${esc(r[c]!=null?String(r[c]):'')}</td>`).join('')}</tr>`).join('')}</tbody>
+  </table></div><div style="padding:8px 12px;color:var(--muted);font-size:12px">${num(impRaw.length)} سطر${impHeaderRow?' (أول سطر عناوين)':''}</div></div>`:'';
+  const mapUI=impRaw.length?`<div class="card" style="margin-top:12px"><div style="font-weight:700;margin-bottom:10px">اربط الأعمدة</div>
+    <label class="pchk" style="margin-bottom:10px"><input type="checkbox" ${impHeaderRow?'checked':''} onchange="impHeaderRow=this.checked;renderImport()"><span>أول سطر عناوين (مش بيانات)</span></label>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px">
+    ${IMP_FIELDS.map(f=>`<label class="fld"><span>${f[1]} <small style="color:var(--muted)">${f[2]}</small></span>
+      <select onchange="impMap['${f[0]}']=+this.value">${colOpts({k:f[0]})}</select></label>`).join('')}
+    </div>
+    <div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <button class="btn pri" onclick="impMatch()" ${impBusy?'disabled':''}>${icon('search')} ${impBusy?'بطابق…':'طابق الأصناف'}</button>
+      <button class="btn sm" onclick="impRaw=[];impResult=null;renderImport()">تفريغ</button>
+      <span style="color:var(--muted);font-size:12px">المطابقة بتعتمد على السعر الجبري + التركيز + عدد الأقراص/الشرايط + الاسم.</span>
+    </div></div>`:'';
+  b.innerHTML=`
+  <p style="color:var(--muted);font-size:12.5px;margin:0 0 10px">استورد فاتورة المورد من إكسيل أو بلصق الجدول. أسماء المورد ممكن تكون عربي/إنجليزي/هربي — بنطابقها بالسعر الجبري الثابت أساسًا.</p>
+  <div class="card">
+    <div style="font-weight:700;margin-bottom:8px">${icon('bill')} الصق جدول الفاتورة أو ارفع ملف Excel</div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+      <label class="btn sm" style="cursor:pointer">${icon('bill')} رفع ملف Excel/CSV<input type="file" accept=".xlsx,.xls,.csv" style="display:none" onchange="impFile(event)"></label>
+      <span style="color:var(--muted);font-size:12px">أو الصق من Excel مباشرة في الصندوق تحت ثم اضغط «تحليل»</span>
+    </div>
+    <textarea id="impPaste" rows="5" placeholder="الصق صفوف الفاتورة هنا (انسخها من Excel)…" style="width:100%;font-family:inherit;font-size:13px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--surface);resize:vertical"></textarea>
+    <div style="margin-top:8px"><button class="btn sm" onclick="impPasteParse()">${icon('chk')} تحليل النص الملصوق</button></div>
+  </div>
+  ${preview}${mapUI}`;
+}
+function impSetRaw(rows){
+  rows=(rows||[]).filter(r=>r&&r.some(c=>c!=null&&String(c).trim()!==''));
+  impRaw=rows; impResult=null; impGuessMap(); renderImport();
+}
+function impPasteParse(){
+  const t=($('#impPaste')||{}).value||'';
+  if(!t.trim())return toast('الصق الجدول الأول','err');
+  const hasTab=/\t/.test(t);
+  const rows=t.replace(/\r/g,'').split('\n').map(l=>l.split(hasTab?'\t':/\s*[,;]\s*/));
+  impSetRaw(rows);
+}
+function impFile(ev){
+  const f=ev.target.files&&ev.target.files[0];if(!f)return;
+  const name=(f.name||'').toLowerCase();
+  if(name.endsWith('.csv')){const rd=new FileReader();rd.onload=()=>{const t=String(rd.result||'');const hasTab=/\t/.test(t);impSetRaw(t.replace(/\r/g,'').split('\n').map(l=>l.split(hasTab?'\t':/\s*[,;]\s*/)));};rd.readAsText(f);return;}
+  toast('بحمّل قارئ Excel…','ok');
+  impLoadXLSX().then(XLSX=>{const rd=new FileReader();rd.onload=()=>{try{const wb=XLSX.read(new Uint8Array(rd.result),{type:'array'});const ws=wb.Sheets[wb.SheetNames[0]];const rows=XLSX.utils.sheet_to_json(ws,{header:1,raw:false,defval:''});impSetRaw(rows);}catch(e){toast('تعذّر قراءة الملف','err');}};rd.readAsArrayBuffer(f);}).catch(()=>toast('تعذّر تحميل قارئ Excel — استخدم اللصق','err'));
+}
+function impLoadXLSX(){return new Promise((res,rej)=>{if(window.XLSX)return res(window.XLSX);const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';s.onload=()=>window.XLSX?res(window.XLSX):rej();s.onerror=rej;document.head.appendChild(s);});}
+function impGuessMap(){
+  const hdr=(impRaw[0]||[]).map(c=>arNormJs(String(c||'')));
+  const find=(...keys)=>{for(let c=0;c<hdr.length;c++){const h=hdr[c];if(h&&keys.some(k=>h.includes(k)))return c;}return -1;};
+  impHeaderRow = hdr.some(h=>h&&!/^\d/.test(h));
+  impMap.name = find('اسم','صنف','بيان','item','name','product','descr');
+  impMap.pub  = find('جمهور','قطاعي','retail','public');
+  if(impMap.pub<0)impMap.pub=find('سعرالبيع','سعربيع','سعر');
+  impMap.qty  = find('كميه','كمية','عدد','qty','quant');
+  impMap.pur  = find('شرا','جمله','صافي','net','cost','تكلفه');
+  impMap.disc = find('خصم','disc','نسبه');
+  impMap.exp  = find('صلاح','انتها','expiry','exp','تاريخ');
+}
+function impMatch(){
+  if(impMap.name<0||impMap.pub<0||impMap.qty<0)return toast('اربط على الأقل: الاسم + سعر الجمهور + الكمية','err');
+  const start=impHeaderRow?1:0;
+  const toNum=v=>{const n=parseFloat(String(v==null?'':v).replace(/[^\d.\-]/g,''));return isNaN(n)?0:n;};
+  const lines=[];
+  for(let i=start;i<impRaw.length;i++){const r=impRaw[i];if(!r)continue;
+    const nm=String(r[impMap.name]!=null?r[impMap.name]:'').trim();if(!nm)continue;
+    lines.push({name:nm,pub_price:toNum(r[impMap.pub]),qty:toNum(r[impMap.qty]),
+      pur_price:impMap.pur>=0?toNum(r[impMap.pur]):0,disc:impMap.disc>=0?toNum(r[impMap.disc]):0,
+      exp:impMap.exp>=0?impNormDate(r[impMap.exp]):null});
+  }
+  if(!lines.length)return toast('مفيش أسطر صالحة','err');
+  impBusy=true;renderImport();
+  MZ.post('/api/match-invoice',{lines}).then(j=>{impBusy=false;impResult=(j&&j.items)||[];renderImportReview();})
+    .catch(()=>{impBusy=false;toast('تعذّرت المطابقة','err');renderImport();});
+}
+function impNormDate(v){v=String(v==null?'':v).trim();if(!v)return null;
+  let m=/^(\d{4})[-\/](\d{1,2})(?:[-\/](\d{1,2}))?$/.exec(v);if(m)return m[1]+'-'+String(m[2]).padStart(2,'0')+'-'+String(m[3]||'01').padStart(2,'0');
+  m=/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{2,4})$/.exec(v);if(m){let y=m[3].length===2?'20'+m[3]:m[3];return y+'-'+String(m[2]).padStart(2,'0')+'-'+String(m[1]).padStart(2,'0');}
+  m=/^(\d{1,2})[-\/](\d{4})$/.exec(v);if(m)return m[2]+'-'+String(m[1]).padStart(2,'0')+'-01';
+  return null;}
+const IMP_CONF={high:['مطابقة عالية','g'],medium:['محتملة','w'],low:['ضعيفة','r'],none:['لا مطابقة','r']};
+function renderImportReview(){
+  const b=$('#purchBody');if(!b)return;const rows=impResult||[];
+  const okN=rows.filter(r=>r.matched).length, hiN=rows.filter(r=>r.confidence==='high').length, noN=rows.filter(r=>!r.matched).length;
+  const vopts=arr('vendors').map(x=>`<option value="${esc(x.name)}">`).join('');
+  b.innerHTML=`
+  <div class="sbar" style="flex-wrap:wrap;gap:8px">
+    <button class="btn sm" onclick="impResult=null;renderImport()">${icon('back')} رجوع</button>
+    <div class="sp" style="flex:1"></div>
+    <span class="pill g">مطابق ${num(okN)}</span><span class="pill w">عالية ${num(hiN)}</span>${noN?`<span class="pill r">بدون مطابقة ${num(noN)}</span>`:''}
+  </div>
+  <div class="card" style="margin-bottom:12px"><div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:end">
+    <label class="fld" style="margin:0"><span>المورد (بالاسم) *</span><input id="imp_vend" list="imp_vlist" placeholder="اكتب اسم المورد" autocomplete="off" value="${esc(impVendor)}"><datalist id="imp_vlist">${vopts}</datalist></label>
+    <button class="btn pri" onclick="impBuildPO()">${icon('cart')} إنشاء أمر الشراء (${num(okN)})</button>
+  </div><p style="color:var(--muted);font-size:12px;margin:8px 0 0">راجع المطابقة، صحّح أي سطر، وشيل اللي مش عايزه. بعدها «إنشاء أمر الشراء» يفتحلك شاشة المراجعة علشان تبعته لـ Genius.</p></div>
+  <div class="card" style="padding:0"><div class="tbl-wrap"><table class="tbl" style="font-size:12.5px">
+    <thead><tr><th>اسم المورد</th><th>التركيز/العبوة</th><th>الصنف المطابق في Genius</th><th>ثقة</th><th>كمية</th><th>سعر الشرا</th><th>جمهور</th><th></th></tr></thead>
+    <tbody>${rows.map((r,i)=>{const c=IMP_CONF[r.confidence]||IMP_CONF.none;const mi=r.matched?(r.candidates||[]).find(x=>x.id===r.matched):null;
+      const pk=(r.parsed&&r.parsed.pack)?r.parsed.pack+' حبة':'';const st=(r.parsed&&r.parsed.strengths||[]).join(' ');
+      return `<tr style="${r.matched?'':'background:var(--danger-bg)'}">
+      <td style="max-width:200px"><div style="font-weight:600">${esc(r.name)}</div></td>
+      <td style="font-size:11.5px;color:var(--muted)">${esc([st,pk].filter(Boolean).join(' · ')||'—')}</td>
+      <td style="max-width:230px">${mi?`<div style="font-weight:600">${esc(mi.name)}</div><div style="font-size:11px;color:var(--muted)">جمهور Genius: ${moneyp(mi.sell)}</div>`:`<span style="color:var(--danger)">— مش متطابق —</span>`}
+        ${(r.candidates&&r.candidates.length>1)?`<div style="margin-top:4px;display:flex;gap:4px;flex-wrap:wrap">${r.candidates.map(cd=>`<button class="pill ${cd.id===r.matched?'g':'n'}" style="cursor:pointer;border:0" onclick="impSetMatch(${i},'${cd.id}')" title="${esc(cd.name)}">${esc(cd.name.slice(0,22))}</button>`).join('')}</div>`:''}</td>
+      <td><span class="pill ${c[1]}">${c[0]}</span></td>
+      <td style="width:70px"><input type="number" min="0" step="1" value="${r.qty||''}" style="width:64px;text-align:center" oninput="impResult[${i}].qty=+this.value||0"></td>
+      <td style="width:84px"><input type="number" min="0" step="0.01" value="${r.pur_price||''}" placeholder="تلقائي" style="width:78px;text-align:center" oninput="impResult[${i}].pur_price=+this.value||0"></td>
+      <td class="num" style="font-size:11.5px">${moneyp(r.pub_price)}</td>
+      <td style="white-space:nowrap"><button class="ic-btn" title="بحث يدوي" onclick="impSearch(${i})">${icon('search')}</button><button class="ic-btn" title="حذف السطر" onclick="impResult.splice(${i},1);renderImportReview()">${icon('trash')}</button></td>
+    </tr>`}).join('')}</tbody>
+  </table></div></div>`;
+  const vv=$('#imp_vend');if(vv)vv.oninput=e=>impVendor=e.target.value;
+}
+function impSetMatch(i,id){const r=impResult[i];if(!r)return;r.matched=id;const cd=(r.candidates||[]).find(x=>x.id===id);if(cd)r.confidence=r.confidence==='none'?'medium':r.confidence;renderImportReview();}
+function impSearch(i){
+  const r=impResult[i];if(!r)return;
+  modal('بحث عن صنف بديل',`<label class="fld"><span>اكتب اسم الصنف</span><input id="imps_q" placeholder="اسم أو باركود" autocomplete="off"></label><div id="imps_res" style="max-height:46vh;overflow:auto;margin-top:6px"></div>`,'',null,'lg');
+  setTimeout(()=>{const q=document.getElementById('imps_q');if(q){q.focus();q.oninput=()=>impSearchRun(i,q.value);}},40);
+}
+let impSearchT=null, impSearchList=[];
+function impSearchRun(i,q){clearTimeout(impSearchT);impSearchT=setTimeout(()=>{
+  if(!q||!q.trim()){const el=document.getElementById('imps_res');if(el)el.innerHTML='';return;}
+  fetch((window.__BASE__||'')+'/api/items-search?limit=25&q='+encodeURIComponent(q.trim()),{credentials:'same-origin'}).then(r=>r.ok?r.json():[]).then(list=>{
+    impSearchList=Array.isArray(list)?list:[];const el=document.getElementById('imps_res');if(!el)return;
+    el.innerHTML=impSearchList.map((it,k)=>`<div style="display:flex;justify-content:space-between;gap:8px;padding:8px;border-bottom:1px solid var(--line);cursor:pointer" onclick="impPickItem(${i},${k})"><div style="font-weight:600;font-size:13px">${esc(it.name||'')}</div><div class="num" style="color:var(--muted)">${moneyp(+it.sell||0)}</div></div>`).join('')||'<div class="empty">مفيش نتائج</div>';
+  }).catch(()=>{});
+},250);}
+function impPickItem(i,k){const r=impResult[i];const it=impSearchList[k];if(!r||!it)return;
+  r.candidates=[{id:it.id,name:it.name||'',sell:+it.sell||0,score:100}];r.matched=it.id;r.confidence='high';
+  closeModal();renderImportReview();}
+function impBuildPO(){
+  const vname=(($('#imp_vend')||{}).value||impVendor||'').trim();
+  if(!vname)return toast('اكتب اسم المورد','err');
+  const vv=arr('vendors').find(x=>arNormJs(x.name)===arNormJs(vname))||arr('vendors').find(x=>arNormJs(x.name).includes(arNormJs(vname)));
+  if(!vv)return toast('المورد مش موجود في القائمة','err');
+  const good=(impResult||[]).filter(r=>r.matched&&(+r.qty>0));
+  if(!good.length)return toast('مفيش أسطر مطابقة بكمية','err');
+  poCart=good.map(r=>{const cd=(r.candidates||[]).find(x=>x.id===r.matched)||{};return {itm:itmNum(r.matched),name:cd.name||r.name,qty:+r.qty||1,price:+r.pur_price||0,disc:+r.disc||0,exp:r.exp||null};});
+  poEdit=null;impVendor=vv.name;
+  purchTab='po';
+  poReview(true);
+  setTimeout(()=>{const el=document.getElementById('po_vend');if(el)el.value=vv.name;},60);
+}
+
 let deadMode='dead', deadQ='', deadData=null, deadTotal=0, deadReq=0;
 function loadDead(){
   const my=++deadReq;

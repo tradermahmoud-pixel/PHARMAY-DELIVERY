@@ -634,6 +634,76 @@ app.get('/api/purchase-suggest', auth, async (req, res) => {
   } catch (e) { res.status(500).json({ error: 'purchase', detail: e.message }); }
 });
 
+/* ===== مطابقة فاتورة المورد بالأصناف (استيراد إكسيل/صورة) =====
+   الإشارات: سعر الجمهور (الجبري) الأقوى + التركيز + عدد الأقراص/الشرايط + اسم الصنف.
+   أسماء المورد ممكن تكون عربي/إنجليزي/هربي، فبنعتمد على السعر الثابت كمفتاح أساسي. */
+const UNIT_MAP = { gm: 'g', 'جم': 'g', 'مجم': 'mg', 'ملجم': 'mg', 'مل': 'ml', 'وحده': 'iu', 'وحدة': 'iu' };
+function parseMed(name) {
+  const s = ' ' + String(name || '').toLowerCase().replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)) + ' ';
+  const strengths = [];
+  const reS = /(\d+(?:\.\d+)?)\s*(mcg|mg|ml|gm|g|iu|%|مجم|ملجم|مل|جم|وحده|وحدة)/gi;
+  let m; while ((m = reS.exec(s))) { let u = m[2].toLowerCase(); u = UNIT_MAP[u] || u; strengths.push((m[1].replace(/\.0+$/, '')) + u); }
+  let pack = 0;
+  const mp = /(\d+)\s*(tablets?|tabs?|capsules?|caps?|اقراص|أقراص|اقرا|قرص|شرايط|شريط|strips?|ampoules?|amps?|vials?|فيال|امبولات|امبول|كبسولات|كبسوله|كبسول|حبه|حبات)/i.exec(s);
+  if (mp) pack = parseInt(mp[1], 10) || 0;
+  return { strengths: [...new Set(strengths)], pack };
+}
+function medTokens(name) {
+  return arNorm(name).split(/\s+/).filter(t => t && t.length >= 2 && !/^\d+(\.\d+)?$/.test(t));
+}
+async function matchIndex() {
+  return memo('match_idx', 300000, async () => {
+    const r = await pool.query(`SELECT id, data->>'name' AS name, data->>'name_ar' AS name_ar,
+      COALESCE(NULLIF(data->>'sell','')::numeric,0) AS sell FROM docs WHERE col='items' AND NOT deleted`);
+    const byPrice = new Map();
+    for (const row of r.rows) {
+      const full = (row.name || '') + ' ' + (row.name_ar || '');
+      const pm = parseMed(full);
+      const rec = { id: row.id, name: row.name || row.name_ar || '', sell: +row.sell || 0,
+        strengths: pm.strengths, pack: pm.pack, toks: medTokens(full) };
+      const key = Math.round((+row.sell || 0) * 100);
+      if (!byPrice.has(key)) byPrice.set(key, []);
+      byPrice.get(key).push(rec);
+    }
+    return { byPrice };
+  });
+}
+function scoreInvoiceLine(line, idx) {
+  const pub = +line.pub_price || 0;
+  const pm = parseMed(line.name);
+  const ltoks = new Set(medTokens(line.name));
+  let cands = [];
+  if (pub > 0) {
+    const key = Math.round(pub * 100), band = Math.max(1, Math.round(pub * 100 * 0.01));
+    for (let k = key - band; k <= key + band; k++) { const a = idx.byPrice.get(k); if (a) cands = cands.concat(a); }
+  }
+  const best = [];
+  for (const c of cands) {
+    let sc = 0;
+    if (pub > 0 && c.sell > 0) { const d = Math.abs(c.sell - pub) / pub; sc += d < 0.001 ? 50 : d < 0.01 ? 40 : d < 0.03 ? 22 : 0; }
+    let shared = 0; for (const t of c.toks) if (ltoks.has(t)) shared++;
+    const nameScore = ltoks.size ? shared / ltoks.size : 0; sc += nameScore * 30;
+    if (pm.strengths.length && c.strengths.length) { const inter = c.strengths.filter(x => pm.strengths.includes(x)).length; sc += inter > 0 ? 15 : -22; }
+    if (pm.pack && c.pack) sc += pm.pack === c.pack ? 10 : -16;
+    if (sc > 5) best.push({ id: c.id, name: c.name, sell: c.sell, score: Math.round(sc) });
+  }
+  best.sort((a, b) => b.score - a.score);
+  const top3 = best.slice(0, 3), top = top3[0];
+  let confidence = 'none';
+  if (top) confidence = top.score >= 72 ? 'high' : top.score >= 46 ? 'medium' : 'low';
+  return { name: line.name, qty: +line.qty || 0, pub_price: pub, pur_price: +line.pur_price || 0,
+    disc: +line.disc || 0, exp: line.exp || null, parsed: { strengths: pm.strengths, pack: pm.pack },
+    candidates: top3, matched: top ? top.id : null, confidence };
+}
+app.post('/api/match-invoice', auth, async (req, res) => {
+  try {
+    const lines = Array.isArray(req.body && req.body.lines) ? req.body.lines.slice(0, 600) : [];
+    if (!lines.length) return res.json({ items: [] });
+    const idx = await matchIndex();
+    res.json({ items: lines.map(l => scoreInvoiceLine(l, idx)) });
+  } catch (e) { res.status(500).json({ error: 'match-invoice', detail: e.message }); }
+});
+
 /* ===== الأصناف الحيوية + أوامر الشراء (تتحوّل لـ Genius كفاتورة عبر الأجنت) ===== */
 // تعليم/إلغاء صنف حيوي يدويًا
 app.post('/api/vital', auth, async (req, res) => {
