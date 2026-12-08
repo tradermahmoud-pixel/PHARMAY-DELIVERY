@@ -208,6 +208,27 @@ label.fld>span{display:block;margin-bottom:5px}
   .scrim.on{display:block}
   .view{padding:16px}
 }
+/* تقارير احترافية (عميل/موظف) */
+.rep-ov{position:fixed;inset:0;z-index:80;background:rgba(10,20,17,.55);display:flex;justify-content:center;overflow:auto;padding:22px}
+.rep-wrap{background:var(--surface);width:100%;max-width:860px;border-radius:14px;box-shadow:var(--shadow);height:max-content;overflow:hidden}
+.rep-bar{display:flex;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--surface);z-index:1}
+.rep-doc{padding:26px 30px;color:var(--ink)}
+.rep-doc .rep-head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid var(--brand);padding-bottom:12px;margin-bottom:16px}
+.rep-doc h1{font-size:22px;margin:0}
+.rep-doc .rep-sub{color:var(--muted);font-size:12.5px;margin-top:3px}
+.rep-doc .rep-logo{font:800 20px "IBM Plex Sans Arabic";color:var(--brand)}
+.rep-doc h2{font-size:18px;margin:4px 0 2px}
+.rep-doc h3{font-size:14px;margin:20px 0 8px;color:var(--brand);border-bottom:1px solid var(--line);padding-bottom:5px}
+.rep-doc .rep-meta{color:var(--muted);font-size:13px;margin-bottom:14px}
+.rep-kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;margin:12px 0}
+.rep-kpis .b{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--surface-2,transparent)}
+.rep-kpis .b .l{font-size:11.5px;color:var(--muted)}
+.rep-kpis .b .n{font:700 17px "IBM Plex Sans Arabic";margin-top:3px}
+.rep-doc table{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:4px}
+.rep-doc th{text-align:right;color:var(--muted);font-weight:600;border-bottom:1px solid var(--line);padding:6px 8px}
+.rep-doc td{padding:6px 8px;border-bottom:1px solid var(--line)}
+.rep-doc .num{text-align:left;font-variant-numeric:tabular-nums}
+@media print{.no-print{display:none!important}}
 </style>
 </head>
 <body>
@@ -1432,6 +1453,7 @@ function renderCustRows(){
     <td class="num">${m?`<span class="pill n">${num(m.orders_count||0)} طلب</span>`:'—'}</td>
     <td>${m?'<span class="pill g">صيدلية + توصيل</span>':'<span class="pill n">صيدلية</span>'}</td>
     <td><div class="act">
+      <button class="btn sm" onclick="custReport('${x.id}')">${icon('report')} تقرير</button>
       <button class="btn sm" onclick="partyPay('customers','${x.id}')">تحصيل</button>
       <button class="ib" onclick="partyEdit('customers','${x.id}')">${icon('edit')}</button>
       <button class="ib dng" onclick="partyDel('customers','${x.id}')">${icon('trash')}</button>
@@ -1827,6 +1849,96 @@ function copyReport(){
   const txt=`تقرير ساعات الموظفين  (${repFrom} → ${repTo})\n\n`+repData.map(r=>`${r.emp_name}: ${num(r.hours)} ساعة · ${num(r.days)} يوم · متوسط ${num(r.avg)}/يوم`).join('\n');
   (navigator.clipboard?navigator.clipboard.writeText(txt):Promise.reject()).then(()=>toast('اتنسخ التقرير ✓','ok')).catch(()=>prompt('انسخ التقرير:',txt));
 }
+/* ================= تقارير احترافية (عميل / موظف) ================= */
+function repNowStr(){try{return new Date().toLocaleString('ar-EG',{dateStyle:'long',timeStyle:'short'})}catch(e){return new Date().toISOString().slice(0,16).replace('T',' ')}}
+function repKpi(l,n){return `<div class="b"><div class="l">${l}</div><div class="n">${n}</div></div>`}
+function openReport(inner){
+  const ov=document.createElement('div');ov.className='rep-ov';
+  ov.innerHTML=`<div class="rep-wrap">
+    <div class="rep-bar no-print">
+      <button class="btn sm" onclick="this.closest('.rep-ov').remove()">${icon('back')} رجوع</button>
+      <div style="flex:1"></div>
+      <button class="btn pri sm" onclick="repPrint()">${icon('print')} طباعة / PDF</button>
+    </div>
+    <div id="repDoc" class="rep-doc">${inner}</div></div>`;
+  ov.addEventListener('click',e=>{if(e.target===ov)ov.remove();});
+  document.body.appendChild(ov);
+}
+function repPrint(){
+  const el=document.getElementById('repDoc');if(!el)return;
+  const css=`*{font-family:"Segoe UI",Tahoma,Arial,sans-serif;box-sizing:border-box}body{margin:24px;color:#111;font-size:13px}
+    .rep-head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #15705a;padding-bottom:12px;margin-bottom:16px}
+    h1{font-size:22px;margin:0}h2{font-size:18px;margin:4px 0}h3{font-size:14px;color:#15705a;border-bottom:1px solid #ddd;padding-bottom:5px;margin:18px 0 8px}
+    .rep-sub,.rep-meta{color:#666;font-size:12px}.rep-logo{font-weight:800;font-size:20px;color:#15705a}
+    .rep-kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:12px 0}
+    .rep-kpis .b{border:1px solid #ddd;border-radius:8px;padding:9px 11px}.rep-kpis .l{font-size:11px;color:#666}.rep-kpis .n{font-size:16px;font-weight:700;margin-top:3px}
+    table{width:100%;border-collapse:collapse;font-size:12px;margin-top:4px}th{text-align:right;color:#666;border-bottom:1px solid #ccc;padding:6px 8px}td{padding:5px 8px;border-bottom:1px solid #eee}.num{text-align:left}`;
+  const w=window.open('','_blank');if(!w)return toast('اسمح بالنوافذ المنبثقة للطباعة','err');
+  w.document.write(`<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>تقرير — صيدلية الجزار</title><style>${css}</style></head><body>${el.innerHTML}<scr`+`ipt>window.onload=function(){print();setTimeout(function(){close()},400)}<\/scr`+`ipt></body></html>`);
+  w.document.close();
+}
+function repHead(title){return `<div class="rep-head"><div><h1>${title}</h1><div class="rep-sub">صيدلية الجزار · ${repNowStr()}</div></div><div class="rep-logo">الجزار</div></div>`}
+
+function custReport(id){
+  toast('بحضّر تقرير العميل…','ok');
+  fetch((window.__BASE__||'')+'/api/customer-report?id='+encodeURIComponent(id),{credentials:'same-origin'})
+    .then(r=>r.ok?r.json():Promise.reject()).then(renderCustReport).catch(()=>toast('تعذّر تحميل التقرير','err'));
+}
+function renderCustReport(j){
+  const c=j.customer,lt=j.ledger_totals,st=j.sales_totals,rt=j.returns_totals;
+  const bal=+c.balance||0;
+  const kpis=`<div class="rep-kpis">
+    ${repKpi('الرصيد الحالي', bal>0?money(bal)+' <small>مستحق</small>':bal<0?money(-bal)+' <small>مقدّم</small>':'صفر')}
+    ${repKpi('إجمالي المشتريات', money(st.total)+` <small>(${num(st.count)} فاتورة)</small>`)}
+    ${repKpi('إجمالي المدفوع', money(lt.payments))}
+    ${repKpi('إجمالي عليه (مديونية)', money(lt.charges))}
+    ${repKpi('المرتجعات', money(rt.total)+` <small>(${num(rt.count)})</small>`)}
+    ${repKpi('عدد الأصناف المشتراة', num(st.items))}
+  </div>`;
+  const led=(j.ledger||[]);
+  const ledT=led.length?`<h3>حركة الحساب (${num(lt.count)} حركة · ${esc(lt.first||'')} → ${esc(lt.last||'')})</h3>
+    <table><thead><tr><th>التاريخ</th><th>العملية</th><th class="num">قبل</th><th class="num">الحركة</th><th class="num">بعد</th></tr></thead>
+    <tbody>${led.slice(0,40).map(m=>{const d=+m.delta||0;return `<tr><td class="num">${esc(m.date||'')}</td><td>${d>0?'عليه (مديونية)':'له (سداد)'}</td><td class="num">${moneyp(+m.old||0)}</td><td class="num" style="color:${d>0?'var(--danger)':'var(--ok)'}">${d>0?'+':''}${moneyp(d)}</td><td class="num">${moneyp(+m.new||0)}</td></tr>`}).join('')}</tbody></table>`:'';
+  const ti=(j.top_items||[]);
+  const tiT=ti.length?`<h3>أكثر الأصناف شراءً</h3><table><thead><tr><th>الصنف</th><th class="num">الكمية</th><th class="num">القيمة</th></tr></thead>
+    <tbody>${ti.map(t=>`<tr><td>${esc(t.name)}</td><td class="num">${num(t.qty)}</td><td class="num">${moneyp(t.val)}</td></tr>`).join('')}</tbody></table>`:'';
+  const rs=(j.recent_sales||[]);
+  const rsT=rs.length?`<h3>آخر الفواتير</h3><table><thead><tr><th>رقم</th><th>التاريخ</th><th>الدفع</th><th class="num">أصناف</th><th class="num">الإجمالي</th></tr></thead>
+    <tbody>${rs.map(s=>`<tr><td class="num">${esc(s.no||'')}</td><td class="num">${esc(s.date||'')}</td><td>${s.pay==='cash'?'نقدي':esc(s.pay||'—')}</td><td class="num">${num(s.items)}</td><td class="num">${moneyp(s.total)}</td></tr>`).join('')}</tbody></table>`:'';
+  const note=c.note?`<div class="rep-meta">ملاحظة: ${esc(c.note)}</div>`:'';
+  openReport(`${repHead('تقرير عميل')}<h2>${esc(c.name)}</h2><div class="rep-meta">الهاتف: ${esc(c.phone||'—')}</div>${note}${kpis}${ledT}${tiT}${rsT}${!led.length&&!rs.length?'<p style="color:var(--muted)">مفيش حركة حساب أو مبيعات مسجّلة لهذا العميل في البيانات المتاحة.</p>':''}`);
+}
+
+function empReport(id){
+  toast('بحضّر تقرير الموظف…','ok');
+  fetch((window.__BASE__||'')+'/api/employee-report?id='+encodeURIComponent(id),{credentials:'same-origin'})
+    .then(r=>r.ok?r.json():Promise.reject()).then(renderEmpReport).catch(()=>toast('تعذّر تحميل التقرير','err'));
+}
+function renderEmpReport(j){
+  const e=j.employee,at=j.attendance_totals,wt=j.withdrawals_totals,st=j.salaries_totals,sh=j.shifts_totals;
+  const kpis=`<div class="rep-kpis">
+    ${repKpi('أيام الحضور', num(at.days))}
+    ${repKpi('إجمالي الساعات', num(at.hours)+' س')}
+    ${repKpi('متوسط/يوم', num(at.avg)+' س')}
+    ${repKpi('جلسات مفتوحة', num(at.open_sessions))}
+    ${repKpi('إجمالي المسحوبات', money(wt.total)+` <small>(${num(wt.count)})</small>`)}
+    ${repKpi('إجمالي المرتبات', money(st.total)+` <small>(${num(st.count)})</small>`)}
+    ${repKpi('ورديات أدارها', num(sh.count))}
+    ${repKpi('مبيعات وردياته', money(sh.sales))}
+  </div>`;
+  const ra=(j.recent_attendance||[]);
+  const raT=ra.length?`<h3>آخر سجلات الحضور (${esc(at.first||'')} → ${esc(at.last||'')})</h3>
+    <table><thead><tr><th>اليوم</th><th>الحضور</th><th>الانصراف</th><th class="num">ساعات</th></tr></thead>
+    <tbody>${ra.map(a=>`<tr><td class="num">${esc(a.day||'')}</td><td class="num">${esc((a.arrive||'').slice(11,16)||'—')}</td><td>${a.leave?esc(a.leave.slice(11,16)):'<span style="color:var(--ok)">لسه حاضر</span>'}</td><td class="num">${a.hours!=null?num(a.hours)+' س':'—'}</td></tr>`).join('')}</tbody></table>`:'';
+  const rw=(j.recent_withdrawals||[]);
+  const rwT=rw.length?`<h3>آخر المسحوبات</h3><table><thead><tr><th>رقم</th><th>التاريخ</th><th>البيان</th><th class="num">القيمة</th></tr></thead>
+    <tbody>${rw.map(w=>`<tr><td class="num">${esc(w.no||'')}</td><td class="num">${esc(w.date||'')}</td><td>${esc(w.notes||'—')}</td><td class="num">${moneyp(w.value)}</td></tr>`).join('')}</tbody></table>`:'';
+  const rsh=(j.recent_shifts||[]);
+  const rshT=rsh.length?`<h3>آخر الورديات</h3><table><thead><tr><th>رقم</th><th>التاريخ</th><th class="num">مبيعات</th><th class="num">الفعلي</th><th class="num">الفرق</th></tr></thead>
+    <tbody>${rsh.map(s=>`<tr><td class="num">${esc(s.no||'')}</td><td class="num">${esc((s.date||'').slice(0,16))}</td><td class="num">${moneyp(s.sales)}</td><td class="num">${moneyp(s.actual)}</td><td class="num" style="color:${(+s.diff||0)<0?'var(--danger)':(+s.diff||0)>0?'var(--ok)':'inherit'}">${moneyp(s.diff)}</td></tr>`).join('')}</tbody></table>`:'';
+  openReport(`${repHead('تقرير موظف')}<h2>${esc(e.name)}</h2><div class="rep-meta">الكود: ${esc(e.code||'—')} · الهاتف: ${esc(e.phone||'—')} · ${e.active?'نشط':'غير نشط'}</div>${kpis}${raT}${rwT}${rshT}${!ra.length&&!rw.length&&!rsh.length?'<p style="color:var(--muted)">مفيش بيانات حضور أو مسحوبات أو ورديات متاحة لهذا الموظف.</p>':''}`);
+}
+
 function loadAtt(){
   const my=++attReq;
   fetch((window.__BASE__||'')+'/api/attendance?days='+empDays,{credentials:'same-origin'})
@@ -1857,12 +1969,13 @@ function renderEmpList(){
   const b=$('#empBody');if(!b)return;
   const list=arr('employees').sort((a,b)=>(a.name||'').localeCompare(b.name||'','ar'));
   b.innerHTML=`<div class="card"><div class="tbl-wrap"><table class="tbl">
-    <thead><tr><th>الاسم</th><th>الكود</th><th>الهاتف</th><th>الحالة</th></tr></thead>
+    <thead><tr><th>الاسم</th><th>الكود</th><th>الهاتف</th><th>الحالة</th><th></th></tr></thead>
     <tbody>${list.length?list.map(e=>`<tr>
       <td style="font-weight:600">${esc(e.name)}</td><td class="num">${esc(e.code||'—')}</td>
       <td class="num" dir="ltr" style="text-align:right">${esc(e.phone||'—')}</td>
       <td>${e.active===false?'<span class="pill n">غير نشط</span>':'<span class="pill g">نشط</span>'}</td>
-    </tr>`).join(''):`<tr><td colspan=4><div class="empty">${icon('id',44)}<div>لا يوجد موظفين · هيظهروا بعد المزامنة</div></div></td></tr>`}</tbody>
+      <td><button class="btn sm" onclick="empReport('${e.id}')">${icon('report')} تقرير</button></td>
+    </tr>`).join(''):`<tr><td colspan=5><div class="empty">${icon('id',44)}<div>لا يوجد موظفين · هيظهروا بعد المزامنة</div></div></td></tr>`}</tbody>
   </table></div></div>`;
 }
 function empEdit(id){
