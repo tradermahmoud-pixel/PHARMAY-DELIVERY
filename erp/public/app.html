@@ -268,6 +268,32 @@ label.fld>span{display:block;margin-bottom:5px}
 .brand .mk{box-shadow:0 6px 16px -8px var(--brass),inset 0 1px 0 rgba(255,255,255,.35)}
 .rep-doc .rep-logo{background:linear-gradient(135deg,var(--brand2),var(--brand));-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
 .rep-kpis .b{background:linear-gradient(180deg,var(--surface),var(--surface2))}
+/* ===== رفع مستوى التصميم ===== */
+/* القائمة: مؤشّر نشط نحاسي جانبي */
+.nav a{position:relative}
+.nav a.on::before{content:"";position:absolute;inset-inline-start:-12px;top:50%;transform:translateY(-50%);width:4px;height:60%;border-radius:0 4px 4px 0;background:var(--brass-hi)}
+/* شريط علوي أعمق */
+.top{box-shadow:0 1px 0 var(--line),0 6px 20px -18px rgba(8,38,33,.5)}
+.top h1{letter-spacing:-.015em}
+/* كروت KPI: شريط جانبي لكل الكروت + تفاعل أرقى للقابلة للنقر */
+.kpi.clk::after{content:"";position:absolute;inset-block:0;inset-inline-start:0;top:0;width:3px;height:auto;background:linear-gradient(180deg,var(--brand2),var(--brand));opacity:.5;transition:width .16s ease,opacity .16s ease}
+.kpi.clk:hover{transform:translateY(-3px);box-shadow:var(--shadow-lg);border-color:color-mix(in srgb,var(--brand) 50%,var(--line))}
+.kpi.clk:hover::after{opacity:1;width:5px}
+.kpi.accent.clk:hover{box-shadow:0 18px 44px -14px var(--brand)}
+.kpi .v{font-variant-numeric:tabular-nums}
+/* الكارت البطل في لوحة التحكم */
+.kpi.hero{background:radial-gradient(130% 160% at 100% 0%,color-mix(in srgb,var(--brand2) 92%,#fff) 0%,var(--brand) 55%,var(--brand-ink) 125%);color:#fff;border:0;position:relative;overflow:hidden}
+.kpi.hero::before{content:"";position:absolute;inset-inline-end:-40px;top:-40px;width:150px;height:150px;border-radius:50%;background:rgba(255,255,255,.08)}
+.kpi.hero .t,.kpi.hero .s{color:rgba(255,255,255,.85)}
+.kpi.hero .v{font-size:34px}.kpi.hero .v small{color:rgba(255,255,255,.8)}
+.kpi.hero .t svg{color:#fff}
+@media(min-width:760px){.kpi.hero{grid-column:span 2}}
+/* جداول: ظل خفيف تحت رأس الجدول الثابت */
+.tbl th{box-shadow:0 1px 0 var(--line)}
+/* دخول ناعم للمحتوى عند تبديل الشاشة (مرة واحدة) */
+@media (prefers-reduced-motion:no-preference){#view.va>*{animation:viewIn .3s cubic-bezier(.2,.7,.2,1) both}@keyframes viewIn{from{opacity:0;transform:translateY(7px)}}}
+/* سكرول بار أنعم */
+::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--muted) 30%,transparent)}::-webkit-scrollbar-thumb:hover{background:color-mix(in srgb,var(--muted) 50%,transparent)}
 </style>
 </head>
 <body>
@@ -465,6 +491,7 @@ function render(){
   $('#title').textContent=r.t;
   const v=$('#view');
   ({dash:vDash,pos:vPOS,invoices:vInvoices,delivery:vDelivery,items:vItems,stockcard:vStockCard,purch:vPurch,returns:vReturns,fin:vFin,accounts:vAccounts,reports:vReports,report:vReport,statements:vStmt,cheques:vCheques,cust:vCust,vend:vVend,cash:vCash,shifts:vShifts,finance:vFinance,emp:vEmp,usr:vUsr,audit:vAudit}[route]||vDash)(v);
+  try{v.classList.remove('va');void v.offsetWidth;v.classList.add('va');}catch(e){}
 }
 
 /* ---------- Dashboard ---------- */
@@ -505,7 +532,7 @@ function vDash(v){
   const cashV=dashCashBalance();
   v.innerHTML=`
   <div class="kpis">
-    <div class="kpi accent clk" onclick="go('invoices')"><div class="t">${icon('pos')} مبيعات اليوم</div><div class="v">${money(tSales)}</div><div class="s">${today.n} فاتورة · أمس ${moneyp(yest.sales)}</div></div>
+    <div class="kpi accent hero clk" onclick="go('invoices')"><div class="t">${icon('pos')} مبيعات اليوم</div><div class="v">${money(tSales)}</div><div class="s">${today.n} فاتورة · أمس ${moneyp(yest.sales)}</div></div>
     <div class="kpi clk" onclick="go('fin')"><div class="t">${icon('profit')} ربح اليوم</div><div class="v">${money(tProfit)}</div><div class="s">هامش ${tSales?Math.round(tProfit/tSales*100):0}%</div></div>
     <div class="kpi clk" onclick="go('cash')"><div class="t">${icon('cash')} رصيد الخزنة</div><div class="v">${cashV===null?'<small>—</small>':money(cashV)}</div><div class="s">${cashV===null?'شغّل مزامنة الخزنة':'صافي النقدية (Genius)'}</div></div>
     <div class="kpi clk" onclick="go('items')"><div class="t">${icon('box')} قيمة المخزون</div><div class="v">${money(SS.stock_value)}</div><div class="s">${num(SS.items)} صنف</div></div>
@@ -1511,9 +1538,9 @@ function vCust(v){
   if(delivClients===null){loadDelivClients().then(()=>{if(route==='cust')renderCustRows()});}
   v.innerHTML=`
   <div class="kpis" style="grid-template-columns:repeat(auto-fill,minmax(160px,1fr))">
-    <div class="kpi"><div class="t">${icon('users')} عملاء الصيدلية</div><div class="v">${num(custCount())}</div></div>
-    <div class="kpi"><div class="t">${icon('truck')} عملاء التوصيل</div><div class="v">${num((delivClients||[]).length)}</div></div>
-    <div class="kpi"><div class="t">${icon('users')} ديون العملاء</div><div class="v">${money(custDebt())}</div><div class="s">مستحق لنا</div></div>
+    <div class="kpi clk" onclick="cvBal='all';cvQ='';renderCustRows()"><div class="t">${icon('users')} عملاء الصيدلية</div><div class="v">${num(custCount())}</div></div>
+    <div class="kpi clk" onclick="go('delivery')"><div class="t">${icon('truck')} عملاء التوصيل</div><div class="v">${num((delivClients||[]).length)}</div></div>
+    <div class="kpi clk" onclick="cvBal='debt';renderCustRows()"><div class="t">${icon('users')} ديون العملاء</div><div class="v">${money(custDebt())}</div><div class="s">مستحق لنا · اضغط للمدينين</div></div>
   </div>
   <div class="card" style="margin-bottom:12px">
     <div style="font-weight:700;margin-bottom:10px">${icon('report')} تقرير العميل — اختر البند والفترة ثم اضغط «تقرير» على العميل</div>
