@@ -1491,6 +1491,145 @@ app.get('/api/employee-report', auth, async (req, res) => {
   } catch (e) { res.status(500).json({ error: 'employee-report', detail: e.message }); }
 });
 
+/* ===================== مركز التقارير (ملخّصات مجمّعة) ===================== */
+const NUMV = e => `COALESCE(NULLIF(${e},'')::numeric,0)`;
+
+// (1) ملخّص الموظفين: حضور + مسحوبات + مرتبات + ورديات لكل موظف
+app.get('/api/rep/employees', auth, async (req, res) => {
+  try {
+    const from = req.query.from, to = req.query.to;
+    const [emps, att, wd, sal, sh] = await Promise.all([
+      pool.query(`SELECT id,data FROM docs WHERE col='employees' AND NOT deleted`),
+      pool.query(`SELECT data->>'emp_id' id, count(distinct data->>'day')::int days,
+         COALESCE(sum(CASE WHEN NULLIF(data->>'arrive_ts','') IS NOT NULL AND NULLIF(data->>'leave_ts','') IS NOT NULL
+           THEN GREATEST(0,LEAST(24,((data->>'leave_ts')::bigint-(data->>'arrive_ts')::bigint)/3600000.0)) ELSE 0 END),0) hours
+         FROM docs WHERE col='attendance' AND NOT deleted${dateClause('day', from, to)} GROUP BY 1`),
+      pool.query(`SELECT data->>'to_id' id, sum(${NUMV("data->>'value'")}) total, count(*)::int n
+         FROM docs WHERE col='gcashout' AND NOT deleted AND data->>'kind'='emp'${dateClause('date', from, to)} GROUP BY 1`),
+      pool.query(`SELECT data->>'emp_id' id, sum(${NUMV("data->>'net'")}) total
+         FROM docs WHERE col='gsalaries' AND NOT deleted${dateClause('date', from, to)} GROUP BY 1`),
+      pool.query(`SELECT ${normSql("data->>'cashier'")} nm, count(*)::int n, sum(${NUMV("data->>'sales'")}) sales
+         FROM docs WHERE col='gshifts' AND NOT deleted${dateClause('date', from, to)} GROUP BY 1`),
+    ]);
+    const A = {}, W = {}, S = {}, H = {};
+    att.rows.forEach(r => A[r.id] = r);
+    wd.rows.forEach(r => W[r.id] = r);
+    sal.rows.forEach(r => S[r.id] = r);
+    sh.rows.forEach(r => H[r.nm] = r);
+    const rows = emps.rows.map(e => {
+      const d = e.data, eid = e.id.replace('emp_', ''), nm = arNorm(d.name || '');
+      const a = A[e.id] || {}, w = W[eid] || {}, s = S[eid] || {}, h = H[nm] || {};
+      return { id: e.id, name: d.name || '', code: d.code || '', active: d.active !== false,
+        days: +a.days || 0, hours: Math.round((+a.hours || 0) * 10) / 10,
+        withdrawals: Math.round((+w.total || 0) * 100) / 100, wd_count: +w.n || 0,
+        salary: Math.round((+s.total || 0) * 100) / 100,
+        shifts: +h.n || 0, shift_sales: Math.round((+h.sales || 0) * 100) / 100 };
+    }).filter(r => r.active || r.days || r.withdrawals || r.shifts)
+      .sort((a, b) => b.withdrawals - a.withdrawals || b.hours - a.hours);
+    const tot = rows.reduce((t, r) => { t.hours += r.hours; t.withdrawals += r.withdrawals; t.salary += r.salary; t.shift_sales += r.shift_sales; return t; }, { hours: 0, withdrawals: 0, salary: 0, shift_sales: 0 });
+    res.json({ period: { from: from || '', to: to || '' }, count: rows.length, totals: { hours: Math.round(tot.hours * 10) / 10, withdrawals: Math.round(tot.withdrawals * 100) / 100, salary: Math.round(tot.salary * 100) / 100, shift_sales: Math.round(tot.shift_sales * 100) / 100 }, rows });
+  } catch (e) { res.status(500).json({ error: 'rep-employees', detail: e.message }); }
+});
+
+// (2) ملخّص العملاء: أعلى مديونية + أعلى شراءً (بالاسم) + إجماليات
+app.get('/api/rep/customers', auth, async (req, res) => {
+  try {
+    const from = req.query.from, to = req.query.to;
+    const NAME = normSql("split_part(data->>'customer','*',1)");
+    const [debt, buyers, tot] = await Promise.all([
+      pool.query(`SELECT data->>'name' name, data->>'phone' phone, ${NUMV("data->>'balance'")} bal
+         FROM docs WHERE col='customers' AND NOT deleted AND ${NUMV("data->>'balance'")}>0 ORDER BY bal DESC LIMIT 60`),
+      pool.query(`SELECT ${NAME} nm, max(split_part(data->>'customer','*',1)) name, count(*)::int cnt, sum(${NUMV("data->>'total'")}) total
+         FROM docs WHERE col='sales' AND NOT deleted AND coalesce(data->>'customer','')<>''${dateClause('date', from, to)} GROUP BY 1 ORDER BY total DESC LIMIT 60`),
+      pool.query(`SELECT count(*) FILTER (WHERE ${NUMV("data->>'balance'")}>0)::int debtors,
+         COALESCE(sum(${NUMV("data->>'balance'")}) FILTER (WHERE ${NUMV("data->>'balance'")}>0),0) debt_total,
+         COALESCE(-sum(${NUMV("data->>'balance'")}) FILTER (WHERE ${NUMV("data->>'balance'")}<0),0) advance_total,
+         count(*)::int all_count FROM docs WHERE col='customers' AND NOT deleted`),
+    ]);
+    const salesTot = await pool.query(`SELECT count(*)::int cnt, COALESCE(sum(${NUMV("data->>'total'")}),0) total FROM docs WHERE col='sales' AND NOT deleted${dateClause('date', from, to)}`);
+    res.json({
+      period: { from: from || '', to: to || '' },
+      totals: { debtors: tot.rows[0].debtors, debt_total: +tot.rows[0].debt_total, advance_total: +tot.rows[0].advance_total, all_count: tot.rows[0].all_count, sales_count: salesTot.rows[0].cnt, sales_total: +salesTot.rows[0].total },
+      top_debtors: debt.rows.map(r => ({ name: r.name, phone: r.phone || '', balance: +r.bal })),
+      top_buyers: buyers.rows.map(r => ({ name: r.name || r.nm, count: r.cnt, total: +r.total })),
+    });
+  } catch (e) { res.status(500).json({ error: 'rep-customers', detail: e.message }); }
+});
+
+// (3) ملخّص الموردين: أعلى مديونية علينا + مشتريات + مدفوعات
+app.get('/api/rep/vendors', auth, async (req, res) => {
+  try {
+    const from = req.query.from, to = req.query.to;
+    const [pay, pur, paid, tot] = await Promise.all([
+      pool.query(`SELECT data->>'name' name, data->>'phone' phone, ${NUMV("data->>'balance'")} bal
+         FROM docs WHERE col='vendors' AND NOT deleted AND ${NUMV("data->>'balance'")}>0 ORDER BY bal DESC LIMIT 60`),
+      pool.query(`SELECT ${normSql("data->>'vendor'")} nm, max(data->>'vendor') name, count(*)::int cnt, sum(${NUMV("data->>'total'")}) total
+         FROM docs WHERE col='gpur' AND NOT deleted${dateClause('date', from, to)} GROUP BY 1 ORDER BY total DESC LIMIT 60`),
+      pool.query(`SELECT ${normSql("data->>'name'")} nm, max(data->>'name') name, sum(${NUMV("data->>'value'")}) total, count(*)::int n
+         FROM docs WHERE col='gcashout' AND NOT deleted AND data->>'kind'='ven'${dateClause('date', from, to)} GROUP BY 1 ORDER BY total DESC LIMIT 60`),
+      pool.query(`SELECT count(*) FILTER (WHERE ${NUMV("data->>'balance'")}>0)::int owed,
+         COALESCE(sum(${NUMV("data->>'balance'")}) FILTER (WHERE ${NUMV("data->>'balance'")}>0),0) owed_total,
+         count(*)::int all_count FROM docs WHERE col='vendors' AND NOT deleted`),
+    ]);
+    const purTot = pur.rows.reduce((s, r) => s + (+r.total || 0), 0);
+    const paidTot = paid.rows.reduce((s, r) => s + (+r.total || 0), 0);
+    res.json({
+      period: { from: from || '', to: to || '' },
+      totals: { owed: tot.rows[0].owed, owed_total: +tot.rows[0].owed_total, all_count: tot.rows[0].all_count, purchases: Math.round(purTot * 100) / 100, payments: Math.round(paidTot * 100) / 100 },
+      top_payable: pay.rows.map(r => ({ name: r.name, phone: r.phone || '', balance: +r.bal })),
+      top_purchases: pur.rows.map(r => ({ name: r.name || r.nm, count: r.cnt, total: +r.total })),
+      top_payments: paid.rows.map(r => ({ name: r.name || r.nm, count: r.n, total: +r.total })),
+    });
+  } catch (e) { res.status(500).json({ error: 'rep-vendors', detail: e.message }); }
+});
+
+// (4) المصروفات/التدفّق النقدي الخارج: تفصيل الصرف حسب النوع والمستلم
+app.get('/api/rep/expenses', auth, async (req, res) => {
+  try {
+    const from = req.query.from, to = req.query.to;
+    const [bykind, top, cats] = await Promise.all([
+      pool.query(`SELECT data->>'kind' kind, count(*)::int n, sum(${NUMV("data->>'value'")}) total
+         FROM docs WHERE col='gcashout' AND NOT deleted${dateClause('date', from, to)} GROUP BY 1`),
+      pool.query(`SELECT data->>'kind' kind, ${normSql("data->>'name'")} nm, max(data->>'name') name, count(*)::int n, sum(${NUMV("data->>'value'")}) total
+         FROM docs WHERE col='gcashout' AND NOT deleted AND data->>'name' NOT LIKE 'مرتجع%'${dateClause('date', from, to)} GROUP BY 1,2 ORDER BY total DESC LIMIT 80`),
+      pool.query(`SELECT data->>'name' name FROM docs WHERE col='gexpcats' AND NOT deleted AND data->>'active'='true' ORDER BY data->>'name'`),
+    ]);
+    const KIND = { emp: 'مسحوبات موظفين', ven: 'مدفوعات موردين', exp: 'مصروفات', other: 'أخرى/مرتجعات' };
+    let grand = 0; bykind.rows.forEach(r => grand += +r.total || 0);
+    res.json({
+      period: { from: from || '', to: to || '' },
+      grand_total: Math.round(grand * 100) / 100,
+      by_kind: bykind.rows.map(r => ({ kind: r.kind, label: KIND[r.kind] || r.kind, count: r.n, total: +r.total })).sort((a, b) => b.total - a.total),
+      top_recipients: top.rows.map(r => ({ name: r.name || r.nm, kind: KIND[r.kind] || r.kind, count: r.n, total: +r.total })),
+      categories: cats.rows.map(r => r.name),
+    });
+  } catch (e) { res.status(500).json({ error: 'rep-expenses', detail: e.message }); }
+});
+
+// (5) الخزينة: أرصدة الخزائن + تدفّق داخل/خارج + صافي
+app.get('/api/rep/treasury', auth, async (req, res) => {
+  try {
+    const from = req.query.from, to = req.query.to;
+    const [dr, inc, out] = await Promise.all([
+      pool.query(`SELECT data->>'name' name, data->>'type' type, data->>'active' active, ${NUMV("data->>'balance'")} bal FROM docs WHERE col='gdrawers' AND NOT deleted ORDER BY bal DESC`),
+      pool.query(`SELECT count(*)::int n, COALESCE(sum(${NUMV("data->>'value'")}),0) total FROM docs WHERE col='gtreasury' AND NOT deleted${dateClause('date', from, to)}`),
+      pool.query(`SELECT data->>'kind' kind, count(*)::int n, sum(${NUMV("data->>'value'")}) total FROM docs WHERE col='gcashout' AND NOT deleted${dateClause('date', from, to)} GROUP BY 1`),
+    ]);
+    const drawers = dr.rows.map(r => ({ name: r.name, type: r.type, active: r.active === 'true' || r.active === 't' || r.active === true, balance: +r.bal }));
+    const balance = drawers.filter(d => d.active).reduce((s, d) => s + d.balance, 0);
+    const KIND = { emp: 'مسحوبات موظفين', ven: 'مدفوعات موردين', exp: 'مصروفات', other: 'أخرى/مرتجعات' };
+    let outTot = 0; out.rows.forEach(r => outTot += +r.total || 0);
+    res.json({
+      period: { from: from || '', to: to || '' },
+      balance: Math.round(balance * 100) / 100,
+      drawers,
+      cash_in: { count: inc.rows[0].n, total: +inc.rows[0].total },
+      cash_out: { total: Math.round(outTot * 100) / 100, by_kind: out.rows.map(r => ({ kind: r.kind, label: KIND[r.kind] || r.kind, count: r.n, total: +r.total })).sort((a, b) => b.total - a.total) },
+      net: Math.round((+inc.rows[0].total - outTot) * 100) / 100,
+    });
+  } catch (e) { res.status(500).json({ error: 'rep-treasury', detail: e.message }); }
+});
+
 /* static + pages (served under the mount, e.g. /erp/...) */
 const pub = path.join(__dirname, 'public');
 app.use(express.static(pub, { index: false, maxAge: '1h' }));

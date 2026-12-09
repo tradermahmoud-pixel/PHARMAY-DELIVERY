@@ -390,6 +390,7 @@ const ROUTES=[
   {k:'returns', t:'المرتجعات', i:'undo'},
   {k:'fin',   t:'المحاسبة والأرباح', i:'chart', sec:'الحسابات'},
   {k:'accounts', t:'الحسابات الختامية', i:'ledger'},
+  {k:'reports', t:'مركز التقارير', i:'report'},
   {k:'report', t:'تقارير مرنة', i:'report'},
   {k:'statements', t:'كشوف الحساب', i:'ledger'},
   {k:'cheques', t:'الشيكات', i:'cheque'},
@@ -463,7 +464,7 @@ function render(){
   const r=ROUTES.find(x=>x.k===route)||ROUTES[0];
   $('#title').textContent=r.t;
   const v=$('#view');
-  ({dash:vDash,pos:vPOS,invoices:vInvoices,delivery:vDelivery,items:vItems,stockcard:vStockCard,purch:vPurch,returns:vReturns,fin:vFin,accounts:vAccounts,report:vReport,statements:vStmt,cheques:vCheques,cust:vCust,vend:vVend,cash:vCash,shifts:vShifts,finance:vFinance,emp:vEmp,usr:vUsr,audit:vAudit}[route]||vDash)(v);
+  ({dash:vDash,pos:vPOS,invoices:vInvoices,delivery:vDelivery,items:vItems,stockcard:vStockCard,purch:vPurch,returns:vReturns,fin:vFin,accounts:vAccounts,reports:vReports,report:vReport,statements:vStmt,cheques:vCheques,cust:vCust,vend:vVend,cash:vCash,shifts:vShifts,finance:vFinance,emp:vEmp,usr:vUsr,audit:vAudit}[route]||vDash)(v);
 }
 
 /* ---------- Dashboard ---------- */
@@ -2036,21 +2037,136 @@ function repFullHtml(){
   const tabs=s.kind==='cust'?CUST_TABS:EMP_TABS;
   return head+kpis+tabs.map(t=>`<div class="rep-sec">${t[2](j)}</div>`).join('');
 }
-function repPrint(){
-  if(!repState.data)return toast('التقرير لسه بيحمّل','err');
-  const css=`*{font-family:"Segoe UI",Tahoma,Arial,sans-serif;box-sizing:border-box}body{margin:22px;color:#111;font-size:13px}
-    .rep-head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #15705a;padding-bottom:12px;margin-bottom:14px}
-    h1{font-size:22px;margin:0}h2{font-size:18px;margin:6px 0 2px}h3{font-size:14px;color:#15705a;border-bottom:1px solid #ddd;padding-bottom:5px;margin:18px 0 8px}
-    .rep-sub,.rep-meta{color:#666;font-size:12px}.rep-logo{font-weight:800;font-size:20px;color:#15705a}
+const REP_PRINT_CSS=`*{font-family:"Segoe UI",Tahoma,Arial,sans-serif;box-sizing:border-box}body{margin:22px;color:#111;font-size:13px}
+    .rep-head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #0B8C6B;padding-bottom:12px;margin-bottom:14px}
+    h1{font-size:22px;margin:0}h2{font-size:18px;margin:6px 0 2px}h3{font-size:14px;color:#0B8C6B;border-bottom:1px solid #ddd;padding-bottom:5px;margin:18px 0 8px}
+    .rep-sub,.rep-meta{color:#666;font-size:12px}.rep-logo{font-weight:800;font-size:20px;color:#0B8C6B}
     .rep-kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:12px 0}
     .rep-kpis .b{border:1px solid #ddd;border-radius:8px;padding:9px 11px}.rep-kpis .l{font-size:11px;color:#666}.rep-kpis .n{font-size:16px;font-weight:700;margin-top:3px}
-    .rep-kpis .good .n{color:#15705a}.rep-kpis .bad .n{color:#c0392b}.rep-kpis small{font-weight:400;color:#888;font-size:11px}
+    .rep-kpis .good .n{color:#0B8C6B}.rep-kpis .bad .n{color:#c0392b}.rep-kpis small{font-weight:400;color:#888;font-size:11px}
     table{width:100%;border-collapse:collapse;font-size:12px;margin-top:4px}th{text-align:right;color:#666;border-bottom:1px solid #ccc;padding:6px 8px}td{padding:5px 8px;border-bottom:1px solid #eee}.num{text-align:left}
-    .tg{font-size:11px;padding:1px 6px;border-radius:5px}.tg.good{background:#e7f5ef;color:#15705a}.tg.bad{background:#fdeaea;color:#c0392b}.rep-empty{color:#888;font-size:12px}`;
+    .tg{font-size:11px;padding:1px 6px;border-radius:5px}.tg.good{background:#e7f5ef;color:#0B8C6B}.tg.bad{background:#fdeaea;color:#c0392b}.rep-empty{color:#888;font-size:12px}`;
+function repPrintDoc(inner){
   const w=window.open('','_blank');if(!w)return toast('اسمح بالنوافذ المنبثقة للطباعة','err');
-  w.document.write(`<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>تقرير — صيدلية الجزار</title><style>${css}</style></head><body>${repFullHtml()}<scr`+`ipt>window.onload=function(){print();setTimeout(function(){close()},400)}<\/scr`+`ipt></body></html>`);
+  w.document.write(`<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>تقرير — صيدلية الجزار</title><style>${REP_PRINT_CSS}</style></head><body>${inner}<scr`+`ipt>window.onload=function(){print();setTimeout(function(){close()},400)}<\/scr`+`ipt></body></html>`);
   w.document.close();
 }
+function repPrint(){if(!repState.data)return toast('التقرير لسه بيحمّل','err');repPrintDoc(repFullHtml());}
+
+/* ===================== مركز التقارير (ملخّصات) ===================== */
+let rcState={tab:'emp',from:'',to:'',data:null,loading:false};
+const RC_TABS=[['emp','الموظفين','id'],['cust','العملاء','users'],['vend','الموردين','truck'],['exp','المصروفات','wallet'],['treasury','الخزينة','cash']];
+const RC_EP={emp:'/api/rep/employees',cust:'/api/rep/customers',vend:'/api/rep/vendors',exp:'/api/rep/expenses',treasury:'/api/rep/treasury'};
+const RC_TITLE={emp:'تقرير الموظفين',cust:'تقرير العملاء',vend:'تقرير الموردين',exp:'تقرير المصروفات والصرف',treasury:'تقرير الخزينة'};
+function vReports(v){
+  v.innerHTML=`
+  <div class="sbar" style="flex-wrap:wrap;gap:8px">
+    <div class="seg" style="flex-wrap:wrap">${RC_TABS.map(t=>`<button class="${rcState.tab===t[0]?'on':''}" onclick="rcSetTab('${t[0]}')">${icon(t[2])} ${t[1]}</button>`).join('')}</div>
+    <div class="sp" style="flex:1"></div>
+    <button class="btn pri sm" onclick="rcPrint()">${icon('print')} طباعة / PDF</button>
+  </div>
+  <div class="sbar rep-bar2" style="gap:6px;flex-wrap:wrap;border:0;padding:0;margin-bottom:12px">
+    <div class="rep-periods" id="rcPresets"></div>
+    <div class="sp" style="flex:1"></div>
+    <span style="color:var(--muted);font-size:12px">من</span>
+    <input type="date" id="rcFrom" value="${esc(rcState.from)}" onchange="rcState.from=this.value;rcRenderPresets()" style="width:auto">
+    <span style="color:var(--muted);font-size:12px">إلى</span>
+    <input type="date" id="rcTo" value="${esc(rcState.to)}" onchange="rcState.to=this.value;rcRenderPresets()" style="width:auto">
+    <button class="btn sm" onclick="rcFetch()">${icon('search')} عرض</button>
+  </div>
+  <div class="card"><div id="rcBody" class="rep-doc"><div class="empty">${icon('report',44)}<div>بحمّل…</div></div></div></div>`;
+  rcRenderPresets();rcFetch();
+}
+function rcRenderPresets(){const el=document.getElementById('rcPresets');if(!el)return;
+  el.innerHTML=REP_PRESETS.map(p=>{const isAll=p[1]==='';const f=isAll?'':repDay(p[1]),t=isAll?'':repDay(p[2]);const on=(rcState.from===f&&rcState.to===t);return `<button class="${on?'on':''}" onclick="rcSetPeriod('${f}','${t}')">${p[0]}</button>`;}).join('');}
+function rcSetPeriod(f,t){rcState.from=f;rcState.to=t;const a=document.getElementById('rcFrom'),b=document.getElementById('rcTo');if(a)a.value=f;if(b)b.value=t;rcFetch();}
+function rcSetTab(t){rcState.tab=t;rcState.data=null;vReports($('#view'));}
+function rcPeriodLabel(){return (!rcState.from||!rcState.to)?'كل الفترات':rcState.from+' → '+rcState.to;}
+function rcFetch(){
+  const s=rcState;s.loading=true;rcRenderPresets();
+  let u=(window.__BASE__||'')+RC_EP[s.tab];if(s.from&&s.to)u+='?from='+s.from+'&to='+s.to;
+  fetch(u,{credentials:'same-origin'}).then(r=>r.ok?r.json():Promise.reject()).then(j=>{s.data=j;s.loading=false;rcRenderBody();})
+    .catch(()=>{s.loading=false;const d=document.getElementById('rcBody');if(d)d.innerHTML='<div class="empty">تعذّر تحميل التقرير</div>';});
+}
+function rcHead(){return `<div class="rep-head"><div><h1>${RC_TITLE[rcState.tab]}</h1><div class="rep-sub">صيدلية الجزار · ${repNowStr()} · فترة: ${esc(rcPeriodLabel())}</div></div><div class="rep-logo">الجزار</div></div>`;}
+function rcTbl(head,rows,empty){return rows.length?`<table><thead><tr>${head}</tr></thead><tbody>${rows.join('')}</tbody></table>`:`<p class="rep-empty">${empty||'لا بيانات في الفترة.'}</p>`;}
+function rcBodyHtml(){
+  const s=rcState,j=s.data;if(!j)return '';
+  if(s.tab==='emp'){const t=j.totals;
+    return rcHead()+`<div class="rep-kpis">
+      ${repKpi('عدد الموظفين', num(j.count))}
+      ${repKpi('إجمالي الساعات', num(t.hours)+' <small>س</small>','good')}
+      ${repKpi('إجمالي المسحوبات', money(t.withdrawals),'bad')}
+      ${repKpi('إجمالي المرتبات', money(t.salary))}
+      ${repKpi('مبيعات الورديات', money(t.shift_sales),'good')}
+    </div><h3>تفصيل الموظفين</h3>`+
+    rcTbl('<th>الموظف</th><th>كود</th><th class="num">أيام</th><th class="num">ساعات</th><th class="num">مسحوبات</th><th class="num">مرتبات</th><th class="num">ورديات</th><th class="num">مبيعات ورديات</th>',
+      j.rows.map(r=>`<tr><td style="font-weight:600;cursor:pointer;color:var(--brand)" onclick="empReport('${r.id}')">${esc(r.name)}</td><td class="num">${esc(r.code||'—')}</td><td class="num">${num(r.days)}</td><td class="num">${num(r.hours)}</td><td class="num">${moneyp(r.withdrawals)}</td><td class="num">${moneyp(r.salary)}</td><td class="num">${num(r.shifts)}</td><td class="num">${moneyp(r.shift_sales)}</td></tr>`),'مفيش بيانات موظفين في الفترة.');
+  }
+  if(s.tab==='cust'){const t=j.totals;
+    return rcHead()+`<div class="rep-kpis">
+      ${repKpi('عملاء مدينون', num(t.debtors))}
+      ${repKpi('إجمالي ديون العملاء', money(t.debt_total),'bad')}
+      ${repKpi('مقدّمات العملاء', money(t.advance_total),'good')}
+      ${repKpi('مبيعات الفترة', money(t.sales_total)+` <small>(${num(t.sales_count)})</small>`,'good')}
+    </div>
+    <h3>أعلى العملاء مديونية</h3>`+
+    rcTbl('<th>#</th><th>العميل</th><th>الهاتف</th><th class="num">المديونية</th>',
+      j.top_debtors.map((r,i)=>`<tr><td class="num">${i+1}</td><td style="font-weight:600">${esc(r.name)}</td><td class="num" dir="ltr" style="text-align:right">${esc(r.phone||'—')}</td><td class="num" style="color:var(--danger)">${moneyp(r.balance)}</td></tr>`),'مفيش عملاء مدينين.')+
+    `<h3>أعلى العملاء شراءً (في الفترة)</h3>`+
+    rcTbl('<th>#</th><th>العميل</th><th class="num">عدد الفواتير</th><th class="num">إجمالي الشراء</th>',
+      j.top_buyers.map((r,i)=>`<tr><td class="num">${i+1}</td><td style="font-weight:600">${esc(r.name)}</td><td class="num">${num(r.count)}</td><td class="num">${moneyp(r.total)}</td></tr>`),'مفيش مشتريات بأسماء عملاء في الفترة.');
+  }
+  if(s.tab==='vend'){const t=j.totals;
+    return rcHead()+`<div class="rep-kpis">
+      ${repKpi('موردون مستحق لهم', num(t.owed))}
+      ${repKpi('إجمالي المستحق علينا', money(t.owed_total),'bad')}
+      ${repKpi('مشتريات الفترة', money(t.purchases),'good')}
+      ${repKpi('مدفوعات للموردين', money(t.payments))}
+    </div>
+    <h3>أعلى الموردين (مستحق علينا)</h3>`+
+    rcTbl('<th>#</th><th>المورد</th><th>الهاتف</th><th class="num">المستحق</th>',
+      j.top_payable.map((r,i)=>`<tr><td class="num">${i+1}</td><td style="font-weight:600">${esc(r.name)}</td><td class="num" dir="ltr" style="text-align:right">${esc(r.phone||'—')}</td><td class="num" style="color:var(--danger)">${moneyp(r.balance)}</td></tr>`),'مفيش مديونية موردين.')+
+    `<h3>أعلى الموردين شراءً منهم (في الفترة)</h3>`+
+    rcTbl('<th>#</th><th>المورد</th><th class="num">فواتير</th><th class="num">إجمالي الشراء</th>',
+      j.top_purchases.map((r,i)=>`<tr><td class="num">${i+1}</td><td style="font-weight:600">${esc(r.name)}</td><td class="num">${num(r.count)}</td><td class="num">${moneyp(r.total)}</td></tr>`),'مفيش مشتريات في الفترة.')+
+    `<h3>أعلى المدفوعات للموردين (في الفترة)</h3>`+
+    rcTbl('<th>#</th><th>المورد</th><th class="num">عدد</th><th class="num">إجمالي المدفوع</th>',
+      j.top_payments.map((r,i)=>`<tr><td class="num">${i+1}</td><td style="font-weight:600">${esc(r.name)}</td><td class="num">${num(r.count)}</td><td class="num">${moneyp(r.total)}</td></tr>`),'مفيش مدفوعات في الفترة.');
+  }
+  if(s.tab==='exp'){
+    return rcHead()+`<div class="rep-kpis">
+      ${repKpi('إجمالي الصرف النقدي', money(j.grand_total),'bad')}
+      ${j.by_kind.slice(0,3).map(k=>repKpi(k.label, money(k.total)+` <small>(${num(k.count)})</small>`)).join('')}
+    </div>
+    <h3>الصرف حسب النوع</h3>`+
+    rcTbl('<th>النوع</th><th class="num">عدد العمليات</th><th class="num">الإجمالي</th>',
+      j.by_kind.map(k=>`<tr><td style="font-weight:600">${esc(k.label)}</td><td class="num">${num(k.count)}</td><td class="num">${moneyp(k.total)}</td></tr>`),'مفيش صرف في الفترة.')+
+    `<h3>أعلى جهات الصرف (بدون المرتجعات)</h3>`+
+    rcTbl('<th>#</th><th>الجهة</th><th>النوع</th><th class="num">عدد</th><th class="num">الإجمالي</th>',
+      j.top_recipients.map((r,i)=>`<tr><td class="num">${i+1}</td><td style="font-weight:600">${esc(r.name)}</td><td>${esc(r.kind)}</td><td class="num">${num(r.count)}</td><td class="num">${moneyp(r.total)}</td></tr>`),'مفيش بيانات.')+
+    (j.categories&&j.categories.length?`<h3>بنود المصروفات المعرّفة في Genius</h3><p style="color:var(--muted);font-size:12.5px">${j.categories.map(esc).join(' · ')}</p>`:'');
+  }
+  if(s.tab==='treasury'){
+    return rcHead()+`<div class="rep-kpis">
+      ${repKpi('رصيد الخزنة الحالي', money(j.balance),'good')}
+      ${repKpi('داخل الخزينة (الفترة)', money(j.cash_in.total)+` <small>(${num(j.cash_in.count)})</small>`,'good')}
+      ${repKpi('خارج من الخزينة (الفترة)', money(j.cash_out.total),'bad')}
+      ${repKpi('صافي الحركة', money(j.net), j.net<0?'bad':'good')}
+    </div>
+    <h3>أرصدة الخزائن</h3>`+
+    rcTbl('<th>الخزنة</th><th>النوع</th><th>الحالة</th><th class="num">الرصيد</th>',
+      j.drawers.map(d=>`<tr><td style="font-weight:600">${esc(d.name)}</td><td>${d.type==='3'?'بنك':d.type==='2'?'خزينة':'درج'}</td><td>${d.active?'<span class="tg good">نشطة</span>':'<span class="tg bad">موقوفة</span>'}</td><td class="num">${moneyp(d.balance)}</td></tr>`),'مفيش خزائن.')+
+    `<h3>الصرف من الخزينة حسب النوع (الفترة)</h3>`+
+    rcTbl('<th>النوع</th><th class="num">عدد</th><th class="num">الإجمالي</th>',
+      j.cash_out.by_kind.map(k=>`<tr><td style="font-weight:600">${esc(k.label)}</td><td class="num">${num(k.count)}</td><td class="num">${moneyp(k.total)}</td></tr>`),'مفيش صرف في الفترة.');
+  }
+  return '';
+}
+function rcRenderBody(){const d=document.getElementById('rcBody');if(!d)return;
+  if(rcState.loading||!rcState.data){d.innerHTML=`<div class="empty">${icon('report',44)}<div>${rcState.loading?'بحمّل…':'لا بيانات'}</div></div>`;return;}
+  d.innerHTML=rcBodyHtml();}
+function rcPrint(){if(!rcState.data)return toast('التقرير لسه بيحمّل','err');repPrintDoc(rcBodyHtml());}
 
 function loadAtt(){
   const my=++attReq;
