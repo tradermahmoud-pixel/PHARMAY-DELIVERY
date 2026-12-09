@@ -1401,20 +1401,27 @@ app.post('/api/customer-credit', auth, async (req, res) => {
   finally { client.release(); }
 });
 
+/* فلتر فترة اختياري على حقل تاريخ (YYYY-MM-DD في أول 10 خانات) */
+function dateClause(field, from, to) {
+  const ok = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
+  if (ok(from) && ok(to)) return ` AND left(data->>'${field}',10) BETWEEN '${from}' AND '${to}'`;
+  return '';
+}
 /* ===== تقرير العميل: الملف + حركة الحساب (cled) + المبيعات/المرتجعات بالاسم ===== */
 app.get('/api/customer-report', auth, async (req, res) => {
   try {
     const id = String(req.query.id || '').trim();
     if (!id) return res.status(400).json({ error: 'id required' });
+    const from = req.query.from, to = req.query.to;
     const c = await pool.query(`SELECT id,data FROM docs WHERE col='customers' AND id=$1 AND NOT deleted`, [id]);
     if (!c.rows.length) return res.status(404).json({ error: 'not found' });
     const cust = Object.assign({ id: c.rows[0].id }, c.rows[0].data);
     const nm = arNorm(cust.name || '');
     const NAMEMATCH = normSql("split_part(data->>'customer','*',1)");
     const [led, sal, ret] = await Promise.all([
-      pool.query(`SELECT data FROM docs WHERE col='cled' AND NOT deleted AND data->>'party'=$1 ORDER BY (data->>'ts')::bigint DESC LIMIT 400`, [id]),
-      pool.query(`SELECT data FROM docs WHERE col='sales' AND NOT deleted AND ${NAMEMATCH}=$1 ORDER BY (data->>'ts')::bigint DESC LIMIT 300`, [nm]),
-      pool.query(`SELECT data FROM docs WHERE col='sret' AND NOT deleted AND ${NAMEMATCH}=$1 ORDER BY (data->>'ts')::bigint DESC LIMIT 100`, [nm]),
+      pool.query(`SELECT data FROM docs WHERE col='cled' AND NOT deleted AND data->>'party'=$1${dateClause('date', from, to)} ORDER BY (data->>'ts')::bigint DESC LIMIT 2000`, [id]),
+      pool.query(`SELECT data FROM docs WHERE col='sales' AND NOT deleted AND ${NAMEMATCH}=$1${dateClause('date', from, to)} ORDER BY (data->>'ts')::bigint DESC LIMIT 2000`, [nm]),
+      pool.query(`SELECT data FROM docs WHERE col='sret' AND NOT deleted AND ${NAMEMATCH}=$1${dateClause('date', from, to)} ORDER BY (data->>'ts')::bigint DESC LIMIT 500`, [nm]),
     ]);
     const ledger = led.rows.map(r => r.data);
     let charges = 0, payments = 0; const dates = [];
@@ -1430,11 +1437,12 @@ app.get('/api/customer-report', auth, async (req, res) => {
     const topItems = Object.values(itemMap).sort((a, b) => b.val - a.val).slice(0, 10);
     res.json({
       customer: { id: cust.id, name: cust.name || '', phone: cust.phone || '', note: cust.note || '', balance: +cust.balance || 0 },
-      ledger: ledger.slice(0, 120),
-      ledger_totals: { charges: Math.round(charges * 100) / 100, payments: Math.round(payments * 100) / 100, count: ledger.length, first: dates.length ? dates[dates.length - 1] : '', last: dates.length ? dates[0] : '' },
-      sales_totals: { count: sales.length, total: Math.round(salesTotal * 100) / 100, items: salesItems, last: sales[0] ? sales[0].date : '' },
+      period: { from: from || '', to: to || '' },
+      ledger: ledger.slice(0, 250),
+      ledger_totals: { charges: Math.round(charges * 100) / 100, payments: Math.round(payments * 100) / 100, net: Math.round((charges - payments) * 100) / 100, count: ledger.length, first: dates.length ? dates[dates.length - 1] : '', last: dates.length ? dates[0] : '' },
+      sales_totals: { count: sales.length, total: Math.round(salesTotal * 100) / 100, items: salesItems, avg: sales.length ? Math.round(salesTotal / sales.length * 100) / 100 : 0, last: sales[0] ? sales[0].date : '' },
       returns_totals: { count: rets.length, total: Math.round(retTotal * 100) / 100 },
-      recent_sales: sales.slice(0, 25).map(s => ({ no: s.no, date: s.date, total: +s.total || 0, pay: s.pay || '', items: (s.lines || []).length })),
+      recent_sales: sales.slice(0, 60).map(s => ({ no: s.no, date: s.date, total: +s.total || 0, pay: s.pay || '', items: (s.lines || []).length })),
       top_items: topItems,
     });
   } catch (e) { res.status(500).json({ error: 'customer-report', detail: e.message }); }
@@ -1450,13 +1458,14 @@ app.get('/api/employee-report', auth, async (req, res) => {
     const emp = Object.assign({ id: e.rows[0].id }, e.rows[0].data);
     const eid = id.replace('emp_', '');
     const nm = arNorm(emp.name || '');
+    const from = req.query.from, to = req.query.to;
     const CASHIER = normSql("data->>'cashier'");
     const WDNAME = normSql("data->>'name'");
     const [att, wd, sal, sh] = await Promise.all([
-      pool.query(`SELECT data FROM docs WHERE col='attendance' AND NOT deleted AND data->>'emp_id'=$1 ORDER BY (data->>'arrive_ts')::bigint DESC LIMIT 500`, [id]),
-      pool.query(`SELECT data FROM docs WHERE col='gcashout' AND NOT deleted AND data->>'kind'='emp' AND (data->>'to_id'=$1 OR ${WDNAME}=$2) ORDER BY (data->>'ts')::bigint DESC LIMIT 300`, [eid, nm]),
-      pool.query(`SELECT data FROM docs WHERE col='gsalaries' AND NOT deleted AND data->>'emp_id'=$1 ORDER BY (data->>'ts')::bigint DESC LIMIT 100`, [eid]),
-      pool.query(`SELECT data FROM docs WHERE col='gshifts' AND NOT deleted AND ${CASHIER}=$1 ORDER BY (data->>'ts')::bigint DESC LIMIT 200`, [nm]),
+      pool.query(`SELECT data FROM docs WHERE col='attendance' AND NOT deleted AND data->>'emp_id'=$1${dateClause('day', from, to)} ORDER BY (data->>'arrive_ts')::bigint DESC LIMIT 2000`, [id]),
+      pool.query(`SELECT data FROM docs WHERE col='gcashout' AND NOT deleted AND data->>'kind'='emp' AND (data->>'to_id'=$1 OR ${WDNAME}=$2)${dateClause('date', from, to)} ORDER BY (data->>'ts')::bigint DESC LIMIT 1000`, [eid, nm]),
+      pool.query(`SELECT data FROM docs WHERE col='gsalaries' AND NOT deleted AND data->>'emp_id'=$1${dateClause('date', from, to)} ORDER BY (data->>'ts')::bigint DESC LIMIT 300`, [eid]),
+      pool.query(`SELECT data FROM docs WHERE col='gshifts' AND NOT deleted AND ${CASHIER}=$1${dateClause('date', from, to)} ORDER BY (data->>'ts')::bigint DESC LIMIT 500`, [nm]),
     ]);
     const attendance = att.rows.map(r => r.data);
     let hours = 0, open = 0; const days = new Set();
@@ -1470,13 +1479,14 @@ app.get('/api/employee-report', auth, async (req, res) => {
     const shDiff = shifts.reduce((s, x) => s + (+x.diff || 0), 0);
     res.json({
       employee: { id: emp.id, name: emp.name || '', code: emp.code || '', phone: emp.phone || '', active: emp.active !== false },
+      period: { from: from || '', to: to || '' },
       attendance_totals: { days: days.size, hours: Math.round(hours * 10) / 10, avg: days.size ? Math.round(hours / days.size * 10) / 10 : 0, open_sessions: open, records: attendance.length, first: attendance.length ? attendance[attendance.length - 1].day : '', last: attendance.length ? attendance[0].day : '' },
-      recent_attendance: attendance.slice(0, 30).map(a => ({ day: a.day, arrive: a.arrive, leave: a.leave, hours: (a.arrive_ts && a.leave_ts) ? Math.round((a.leave_ts - a.arrive_ts) / 3600000 * 10) / 10 : null })),
+      recent_attendance: attendance.slice(0, 60).map(a => ({ day: a.day, arrive: a.arrive, leave: a.leave, hours: (a.arrive_ts && a.leave_ts) ? Math.round((a.leave_ts - a.arrive_ts) / 3600000 * 10) / 10 : null })),
       withdrawals_totals: { count: withdrawals.length, total: Math.round(wdTotal * 100) / 100 },
-      recent_withdrawals: withdrawals.slice(0, 25).map(w => ({ no: w.no, date: w.date, value: +w.value || 0, notes: w.notes || '' })),
+      recent_withdrawals: withdrawals.slice(0, 50).map(w => ({ no: w.no, date: w.date, value: +w.value || 0, notes: w.notes || '' })),
       salaries_totals: { count: salaries.length, total: Math.round(salTotal * 100) / 100 },
       shifts_totals: { count: shifts.length, sales: Math.round(shSales * 100) / 100, diff: Math.round(shDiff * 100) / 100 },
-      recent_shifts: shifts.slice(0, 20).map(s => ({ no: s.no, date: s.date, sales: +s.sales || 0, diff: +s.diff || 0, actual: +s.actual || 0 })),
+      recent_shifts: shifts.slice(0, 40).map(s => ({ no: s.no, date: s.date, sales: +s.sales || 0, diff: +s.diff || 0, actual: +s.actual || 0 })),
     });
   } catch (e) { res.status(500).json({ error: 'employee-report', detail: e.message }); }
 });
