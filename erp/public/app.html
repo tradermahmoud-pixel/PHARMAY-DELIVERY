@@ -294,6 +294,21 @@ label.fld>span{display:block;margin-bottom:5px}
 @media (prefers-reduced-motion:no-preference){#view.va>*{animation:viewIn .3s cubic-bezier(.2,.7,.2,1) both}@keyframes viewIn{from{opacity:0;transform:translateY(7px)}}}
 /* سكرول بار أنعم */
 ::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--muted) 30%,transparent)}::-webkit-scrollbar-thumb:hover{background:color-mix(in srgb,var(--muted) 50%,transparent)}
+/* ===== جداول أرقى ===== */
+.tbl th{background:var(--surface2);box-shadow:0 1px 0 var(--line)}
+.tbl tbody tr:nth-child(even){background:color-mix(in srgb,var(--surface2) 50%,transparent)}
+.tbl tbody tr{transition:background .12s,box-shadow .12s}
+.tbl tbody tr:hover{background:color-mix(in srgb,var(--brand) 8%,var(--surface2))}
+.tbl td{border-bottom-color:color-mix(in srgb,var(--line) 75%,transparent)}
+.tbl .num{font-weight:600}
+/* أيقونات أوضح */
+.ic-btn{color:var(--ink);background:var(--surface2);border-color:transparent}
+.ic-btn:hover{background:color-mix(in srgb,var(--brand) 12%,var(--surface2));border-color:color-mix(in srgb,var(--brand) 40%,var(--line));color:var(--brand)}
+.tbl .ib{color:var(--muted)}
+.tbl .ib:hover{background:color-mix(in srgb,var(--brand) 12%,var(--surface2));color:var(--brand)}
+.tbl .ib.dng:hover{background:var(--danger-bg);color:var(--danger)}
+/* بطاقات المنتجات في الكاشير أوضح */
+.prod:hover{border-color:var(--brand);box-shadow:var(--shadow-lg);transform:translateY(-2px)}
 </style>
 </head>
 <body>
