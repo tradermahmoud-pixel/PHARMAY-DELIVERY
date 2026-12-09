@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0A2420">
+<meta name="theme-color" content="#082621">
 <title>صيدلية الجزار</title>
 <link rel="manifest" href="/erp/manifest.json">
 <link rel="icon" href="/erp/icon.svg" type="image/svg+xml">
@@ -12,17 +12,23 @@
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Reem+Kufi:wght@600;700&display=swap" rel="stylesheet">
 <style>
 :root{
-  --bg:#EEF3F1;--surface:#fff;--surface2:#F6F9F7;--ink:#0F1E1A;--muted:#5E6F6A;--line:#DDE5E2;
-  --brand:#0D7A60;--brand2:#11916F;--brand-ink:#063f31;--side:#0A2420;--side2:#0E302A;
-  --brass:#C49A4C;--brass-hi:#E2C07D;--danger:#C0402C;--danger-bg:#FBEDEA;--ok:#1C8A5B;--ok-bg:#E7F5EE;
-  --warn:#B9791B;--warn-bg:#FBF1E0;--shadow:0 1px 2px rgba(11,40,34,.06),0 8px 24px -16px rgba(11,40,34,.3);
-  --r:14px;
+  --bg:#EDF4F0;--surface:#FFFFFF;--surface2:#F3FAF6;--ink:#0C211B;--muted:#5B716B;--line:#E0EBE5;
+  --brand:#0B8C6B;--brand2:#16B189;--brand-ink:#064234;--side:#082621;--side2:#0D382F;
+  --brass:#CBA258;--brass-hi:#EDCB85;--danger:#D64534;--danger-bg:#FCECE9;--ok:#139A5E;--ok-bg:#E5F6EC;
+  --warn:#C2881B;--warn-bg:#FBF2DD;
+  --accent:#0FA27C;--ring:rgba(16,177,137,.30);
+  --shadow:0 1px 2px rgba(8,38,33,.05),0 10px 26px -16px rgba(8,38,33,.26);
+  --shadow-lg:0 2px 6px rgba(8,38,33,.06),0 24px 48px -24px rgba(8,38,33,.34);
+  --r:15px;
 }
 @media (prefers-color-scheme:dark){:root{
-  --bg:#070F0D;--surface:#0F1A17;--surface2:#0C1512;--ink:#E4EEEA;--muted:#8EA39C;--line:#1E2E2A;
-  --brand:#15836B;--brand2:#1DA07E;--brand-ink:#Bdeadd;--side:#050C0A;--side2:#0A1714;
-  --danger:#EA7560;--danger-bg:#2A1512;--ok:#44c08a;--ok-bg:#0E2219;--warn:#D99B3C;--warn-bg:#241A0C;
-  --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -18px rgba(0,0,0,.7);
+  --bg:#06100D;--surface:#101E19;--surface2:#0B1713;--ink:#E6F1EC;--muted:#8CA49C;--line:#20322C;
+  --brand:#19A585;--brand2:#28C79C;--brand-ink:#C3EEE1;--side:#040D0B;--side2:#0A1A16;
+  --brass:#D7B166;--brass-hi:#EBCB89;--danger:#F0836E;--danger-bg:#2C1613;--ok:#45C78F;--ok-bg:#0E2419;
+  --warn:#E0A445;--warn-bg:#26190B;
+  --accent:#28C79C;--ring:rgba(40,199,156,.32);
+  --shadow:0 1px 2px rgba(0,0,0,.34),0 12px 30px -18px rgba(0,0,0,.72);
+  --shadow-lg:0 2px 8px rgba(0,0,0,.4),0 28px 56px -26px rgba(0,0,0,.8);
 }}
 *{box-sizing:border-box}
 html,body{height:100%}
@@ -243,6 +249,25 @@ label.fld>span{display:block;margin-bottom:5px}
 .rep-sec{margin-top:4px}
 @media print{.no-print{display:none!important}}
 @media(max-width:600px){.rep-kpis{grid-template-columns:repeat(2,1fr)}.rep-ov{padding:0}.rep-wrap{border-radius:0;min-height:100%}}
+/* ===== لمسات احترافية (ألوان أغنى + عمق) ===== */
+.card{box-shadow:var(--shadow);transition:box-shadow .18s ease,border-color .18s ease}
+.kpi{position:relative;overflow:hidden;transition:transform .14s ease,box-shadow .18s ease,border-color .18s ease}
+.kpi::after{content:"";position:absolute;inset-block:0;inset-inline-start:0;width:3px;background:linear-gradient(180deg,var(--brand2),var(--brand));opacity:.55}
+.kpi.accent{box-shadow:0 10px 30px -14px var(--brand);border:0}
+.kpi.accent::after{display:none}
+.kpi .t{color:var(--muted);display:flex;align-items:center;gap:7px}
+.kpi .t svg{color:var(--brand)}
+.kpi.accent .t,.kpi.accent .t svg{color:rgba(255,255,255,.92)}
+.btn.pri{box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 10px 22px -12px var(--brand)}
+.btn.pri:hover{filter:brightness(1.06);transform:translateY(-1px)}
+.btn:focus-visible,.btn.pri:focus-visible{outline:none;box-shadow:0 0 0 3px var(--ring)}
+.seg button.on{background:linear-gradient(180deg,var(--brand2),var(--brand));box-shadow:inset 0 1px 0 rgba(255,255,255,.14)}
+.pill.g{background:var(--ok-bg);color:var(--ok)}.pill.r{background:var(--danger-bg);color:var(--danger)}
+.pill.w{background:var(--warn-bg);color:var(--warn)}.pill.n{background:var(--surface2);color:var(--muted)}
+.top{background:linear-gradient(180deg,var(--surface),var(--surface2));box-shadow:0 1px 0 var(--line)}
+.brand .mk{box-shadow:0 6px 16px -8px var(--brass),inset 0 1px 0 rgba(255,255,255,.35)}
+.rep-doc .rep-logo{background:linear-gradient(135deg,var(--brand2),var(--brand));-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.rep-kpis .b{background:linear-gradient(180deg,var(--surface),var(--surface2))}
 </style>
 </head>
 <body>
