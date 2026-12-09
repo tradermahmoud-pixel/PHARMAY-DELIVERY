@@ -1462,7 +1462,7 @@ function savePurch(){
 function purchDel(id){const p=get('purchases',id);confirmDel(`حذف فاتورة الشراء #${p.no}؟ (لن يتغيّر المخزون تلقائياً)`,()=>{del('purchases',id);toast('تم الحذف','ok')})}
 
 /* ---------- Customers & Vendors (shared) ---------- */
-let cvQ='';
+let cvQ='', cvBal='all';
 /* عملاء موحّدين: Genius + عملاء التوصيل (بالهاتف) */
 let delivClients=null, delivByPhone={};
 function normP(p){const d=String(p||'').replace(/\D/g,'');return d.length>=10?d.slice(-10):''}
@@ -1485,7 +1485,11 @@ function loadCust(){
 function renderCustRows(){
   const tb=$('#custbody');if(!tb)return;
   const match=c=>{const k=normP(c.phone);return k?delivByPhone[k]:null};
-  tb.innerHTML=custData.length?custData.map(x=>{const bal=+x.balance||0;const m=match(x);return `<tr>
+  let rows=custData;
+  if(cvBal==='debt')rows=rows.filter(x=>(+x.balance||0)>0);
+  else if(cvBal==='adv')rows=rows.filter(x=>(+x.balance||0)<0);
+  else if(cvBal==='zero')rows=rows.filter(x=>(+x.balance||0)===0);
+  tb.innerHTML=rows.length?rows.map(x=>{const bal=+x.balance||0;const m=match(x);return `<tr>
     <td style="font-weight:600">${esc(x.name)}</td>
     <td class="num" dir="ltr" style="text-align:right">${esc(x.phone||'—')}</td>
     <td class="num">${bal>0?`<span class="pill w">${moneyp(bal)}</span>`:bal<0?`<span class="pill g">${moneyp(-bal)} مقدم</span>`:'<span class="pill n">صفر</span>'}</td>
@@ -1496,7 +1500,7 @@ function renderCustRows(){
       <button class="btn sm" onclick="partyPay('customers','${x.id}')">تحصيل</button>
       <button class="ib" onclick="partyEdit('customers','${x.id}')">${icon('edit')}</button>
       <button class="ib dng" onclick="partyDel('customers','${x.id}')">${icon('trash')}</button>
-    </div></td></tr>`}).join(''):`<tr><td colspan=6><div class="empty">${icon('users',44)}<div>${custLoading?'بحمّل…':(cvQ.trim()?'لا نتائج':'ابحث عن عميل بالاسم أو الهاتف')}</div></div></td></tr>`;
+    </div></td></tr>`}).join(''):`<tr><td colspan=6><div class="empty">${icon('users',44)}<div>${custLoading?'بحمّل…':(cvQ.trim()||cvBal!=='all'?'لا نتائج مطابقة':'ابحث عن عميل بالاسم أو الهاتف')}</div></div></td></tr>`;
 }
 function vCust(v){
   if(delivClients===null){loadDelivClients().then(()=>{if(route==='cust')renderCustRows()});}
@@ -1506,7 +1510,13 @@ function vCust(v){
     <div class="kpi"><div class="t">${icon('truck')} عملاء التوصيل</div><div class="v">${num((delivClients||[]).length)}</div></div>
     <div class="kpi"><div class="t">${icon('users')} ديون العملاء</div><div class="v">${money(custDebt())}</div><div class="s">مستحق لنا</div></div>
   </div>
-  <div class="sbar"><div class="search">${icon('search')}<input id="q" placeholder="بحث بالاسم أو الهاتف…" value="${esc(cvQ)}"></div>
+  <div class="sbar" style="flex-wrap:wrap;gap:8px"><div class="search" style="min-width:220px;flex:1">${icon('search')}<input id="q" placeholder="بحث بالاسم أو الهاتف…" value="${esc(cvQ)}"></div>
+    <div class="seg" style="max-width:420px">
+      <button class="${cvBal==='all'?'on':''}" onclick="cvBal='all';renderCustRows()">الكل</button>
+      <button class="${cvBal==='debt'?'on':''}" onclick="cvBal='debt';renderCustRows()">عليهم مديونية</button>
+      <button class="${cvBal==='adv'?'on':''}" onclick="cvBal='adv';renderCustRows()">ليهم مقدّم</button>
+      <button class="${cvBal==='zero'?'on':''}" onclick="cvBal='zero';renderCustRows()">بدون رصيد</button>
+    </div>
     <button class="btn pri" onclick="partyEdit('customers')">${icon('plus')} عميل جديد</button></div>
   <div class="card"><div class="tbl-wrap"><table class="tbl">
     <thead><tr><th>الاسم</th><th>الهاتف</th><th>الرصيد</th><th>التوصيل</th><th>المصدر</th><th></th></tr></thead>
