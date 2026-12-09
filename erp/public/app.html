@@ -1846,7 +1846,7 @@ function cashMove(type){
 function cashDel(id){confirmDel('حذف هذه الحركة؟',()=>{del('cash',id);toast('تم الحذف','ok')})}
 
 /* ---------- Employees ---------- */
-let empTab='attend', empDays=7, attData=null, attReq=0, empRepQ='', empRepStatus='all';
+let empTab='attend', empDays=7, attData=null, attReq=0, empRepQ='', empRepStatus='all', erFrom='', erTo='', erBand='all';
 function vEmp(v){
   v.innerHTML=`
   <div class="sbar"><div class="seg" style="max-width:440px;flex-wrap:wrap">
@@ -1909,8 +1909,8 @@ function repKpi(l,n,tone){return `<div class="b${tone?' '+tone:''}"><div class="
 const REP_PRESETS=[['الكل','',''],['سنة',364,0],['٣ شهور',89,0],['شهر',29,0],['أسبوع',6,0],['النهاردة',0,0]];
 function repPeriodLabel(){if(!repState.from||!repState.to)return 'كل الفترات';return repState.from+' → '+repState.to;}
 
-function custReport(id){repState={kind:'cust',id,name:'',from:'',to:'',tab:'fin',data:null,loading:false};repOpen();repFetch();}
-function empReport(id){repState={kind:'emp',id,name:'',from:'',to:'',tab:'att',data:null,loading:false};repOpen();repFetch();}
+function custReport(id,o){o=o||{};repState={kind:'cust',id,name:'',from:o.from||'',to:o.to||'',tab:o.tab||'all',data:null,loading:false};repOpen();repFetch();}
+function empReport(id,o){o=o||{};repState={kind:'emp',id,name:'',from:o.from||'',to:o.to||'',tab:o.tab||'all',data:null,loading:false};repOpen();repFetch();}
 
 function repOpen(){
   document.querySelectorAll('.rep-ov').forEach(x=>x.remove());
@@ -2013,8 +2013,10 @@ function empSecShifts(j){const rsh=j.recent_shifts||[],sh=j.shifts_totals;
    <table><thead><tr><th>رقم</th><th>التاريخ</th><th class="num">مبيعات</th><th class="num">الفعلي</th><th class="num">الفرق</th></tr></thead>
    <tbody>${rsh.map(s=>`<tr><td class="num">${esc(s.no||'')}</td><td class="num">${esc((s.date||'').slice(0,16))}</td><td class="num">${moneyp(s.sales)}</td><td class="num">${moneyp(s.actual)}</td><td class="num" style="color:${(+s.diff||0)<0?'var(--danger)':(+s.diff||0)>0?'var(--ok)':'inherit'}">${moneyp(s.diff)}</td></tr>`).join('')}</tbody></table>`;}
 
-const CUST_TABS=[['fin','الحركات المالية',custSecFin],['items','الأصناف',custSecItems],['bills','الفواتير',custSecBills]];
-const EMP_TABS=[['att','الحضور',empSecAtt],['cash','المسحوبات والمرتبات',empSecCash],['shifts','الورديات',empSecShifts]];
+function custSecAll(j){return custSecFin(j)+custSecItems(j)+custSecBills(j);}
+function empSecAll(j){return empSecAtt(j)+empSecCash(j)+empSecShifts(j);}
+const CUST_TABS=[['all','الكل',custSecAll],['fin','الحركات المالية',custSecFin],['items','الأصناف',custSecItems],['bills','الفواتير',custSecBills]];
+const EMP_TABS=[['all','الكل',empSecAll],['att','الحضور',empSecAtt],['cash','المسحوبات والمرتبات',empSecCash],['shifts','الورديات',empSecShifts]];
 function repRenderBody(){
   const s=repState,j=s.data,d=document.getElementById('repDoc');if(!d)return;
   if(s.loading||!j){d.innerHTML=`<div class="empty">${icon('report',44)}<div>${s.loading?'بحمّل…':'لا بيانات'}</div></div>`;return;}
@@ -2194,21 +2196,64 @@ function renderAtt(){
   </table></div></div>
   ${rows.length?`<p style="color:var(--muted);font-size:12px;margin-top:8px">${num(rows.length)} سجل</p>`:''}`;
 }
-/* تبويب تقرير موظف: بحث بالاسم/الكود + فلاتر، ثم عرض التقرير */
+/* منشئ تقرير موظف مرن: الاسم/الكود + الفترة + البند */
+const EMP_BANDS=[['all','الكل (حضور + مسحوبات + مرتبات + ورديات)'],['att','الحضور فقط'],['cash','المسحوبات والمرتبات'],['shifts','الورديات']];
 function renderEmpPicker(){
   const b=$('#empBody');if(!b)return;
-  b.innerHTML=`<div class="sbar" style="flex-wrap:wrap;gap:8px">
-    <div class="search" style="min-width:230px;flex:1">${icon('search')}<input id="empq" placeholder="ابحث باسم الموظف أو الكود…" value="${esc(empRepQ)}" autocomplete="off"></div>
-    <div class="seg" style="max-width:320px">
-      <button class="${empRepStatus==='all'?'on':''}" onclick="empRepStatus='all';renderEmpPicker()">الكل</button>
-      <button class="${empRepStatus==='active'?'on':''}" onclick="empRepStatus='active';renderEmpPicker()">نشط</button>
-      <button class="${empRepStatus==='off'?'on':''}" onclick="empRepStatus='off';renderEmpPicker()">غير نشط</button>
+  const emps=arr('employees').slice().sort((a,b)=>(a.name||'').localeCompare(b.name||'','ar'));
+  const dl=emps.map(e=>`<option value="${esc(e.name)}${e.code?(' — '+esc(e.code)):''}">`).join('');
+  b.innerHTML=`
+  <div class="card" style="margin-bottom:12px">
+    <div style="font-weight:700;margin-bottom:12px">${icon('report')} منشئ تقرير الموظف</div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px">
+      <label class="fld" style="margin:0"><span>الموظف (اسم أو كود) *</span>
+        <input id="erName" list="erEmps" placeholder="اكتب أو اختر الموظف" autocomplete="off" value="${esc(empRepQ)}">
+        <datalist id="erEmps">${dl}</datalist></label>
+      <label class="fld" style="margin:0"><span>البند المطلوب</span>
+        <select id="erBand" onchange="erBand=this.value">${EMP_BANDS.map(x=>`<option value="${x[0]}" ${erBand===x[0]?'selected':''}>${x[1]}</option>`).join('')}</select></label>
+    </div>
+    <div style="margin-top:12px"><span style="color:var(--muted);font-size:12px">الفترة:</span>
+      <span class="rep-periods" id="erPresets" style="display:inline-flex;margin-inline-start:8px;vertical-align:middle"></span></div>
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:10px">
+      <span style="color:var(--muted);font-size:12px">من</span>
+      <input type="date" id="erFrom" value="${esc(erFrom)}" onchange="erFrom=this.value;erRenderPresets()" style="padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink)">
+      <span style="color:var(--muted);font-size:12px">إلى</span>
+      <input type="date" id="erTo" value="${esc(erTo)}" onchange="erTo=this.value;erRenderPresets()" style="padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink)">
+      <div style="flex:1"></div>
+      <button class="btn pri" onclick="erBuild()">${icon('report')} عرض التقرير</button>
     </div>
   </div>
-  <p style="color:var(--muted);font-size:12.5px;margin:0 0 10px">اختر موظف لعرض تقريره الكامل (حضور · مسحوبات · مرتبات · ورديات) مع إمكانية تحديد الفترة والتبويبات جوّا التقرير.</p>
+  <div class="sbar" style="flex-wrap:wrap;gap:8px">
+    <div class="search" style="min-width:230px;flex:1">${icon('search')}<input id="empq" placeholder="أو ابحث في القائمة بالاسم/الكود…" value="${esc(empRepQ)}" autocomplete="off"></div>
+    <div class="seg" style="max-width:320px">
+      <button class="${empRepStatus==='all'?'on':''}" onclick="empRepStatus='all';renderEmpPickList()">الكل</button>
+      <button class="${empRepStatus==='active'?'on':''}" onclick="empRepStatus='active';renderEmpPickList()">نشط</button>
+      <button class="${empRepStatus==='off'?'on':''}" onclick="empRepStatus='off';renderEmpPickList()">غير نشط</button>
+    </div>
+  </div>
   <div id="empPickList"></div>`;
-  renderEmpPickList();
-  const q=$('#empq');if(q){q.oninput=e=>{empRepQ=e.target.value;renderEmpPickList();};}
+  erRenderPresets();renderEmpPickList();
+  const q=$('#empq');if(q)q.oninput=e=>{empRepQ=e.target.value;const n=$('#erName');if(n)n.value=e.target.value;renderEmpPickList();};
+  const n=$('#erName');if(n)n.oninput=e=>{empRepQ=e.target.value;};
+}
+function erRenderPresets(){const el=$('#erPresets');if(!el)return;
+  el.innerHTML=REP_PRESETS.map(p=>{const isAll=p[1]==='';const f=isAll?'':repDay(p[1]),t=isAll?'':repDay(p[2]);const on=(erFrom===f&&erTo===t);return `<button class="${on?'on':''}" onclick="erSetPeriod('${f}','${t}')">${p[0]}</button>`;}).join('');}
+function erSetPeriod(f,t){erFrom=f;erTo=t;const a=$('#erFrom'),b=$('#erTo');if(a)a.value=f;if(b)b.value=t;erRenderPresets();}
+function erResolve(){
+  const raw=(($('#erName')||{}).value||empRepQ||'').trim();if(!raw)return null;
+  const parts=raw.split('—');const code=parts.length>1?parts.pop().trim():'';
+  const nq=arNormJs(parts[0].trim());
+  const emps=arr('employees');
+  return emps.find(e=>(e.name+(e.code?(' — '+e.code):''))===raw)
+    || (code&&emps.find(e=>String(e.code||'')===code))
+    || emps.find(e=>arNormJs(e.name||'')===nq)
+    || (nq&&emps.find(e=>arNormJs(e.name||'').includes(nq)))
+    || null;
+}
+function erBuild(){
+  const e=erResolve();
+  if(!e||!e.id)return toast('اكتب أو اختر اسم موظف صحيح','err');
+  empReport(e.id,{from:erFrom,to:erTo,tab:erBand});
 }
 function renderEmpPickList(){
   const el=$('#empPickList');if(!el)return;
@@ -2224,10 +2269,10 @@ function renderEmpPickList(){
       <td style="font-weight:600">${esc(e.name)}</td><td class="num">${esc(e.code||'—')}</td>
       <td class="num" dir="ltr" style="text-align:right">${esc(e.phone||'—')}</td>
       <td>${e.active===false?'<span class="pill n">غير نشط</span>':'<span class="pill g">نشط</span>'}</td>
-      <td><button class="btn pri sm" onclick="empReport('${e.id}')">${icon('report')} عرض التقرير</button></td>
+      <td><button class="btn pri sm" onclick="empReport('${e.id}',{from:erFrom,to:erTo,tab:erBand})">${icon('report')} عرض</button></td>
     </tr>`).join(''):`<tr><td colspan=5><div class="empty">${icon('id',44)}<div>${raw?'لا نتائج مطابقة':'اكتب اسم أو كود الموظف'}</div></div></td></tr>`}</tbody>
   </table></div></div>
-  <p style="color:var(--muted);font-size:12px;margin-top:8px">${num(list.length)} موظف</p>`;
+  <p style="color:var(--muted);font-size:12px;margin-top:8px">${num(list.length)} موظف · «عرض» بيستخدم الفترة والبند المختارين فوق</p>`;
 }
 function renderEmpList(){
   const b=$('#empBody');if(!b)return;
