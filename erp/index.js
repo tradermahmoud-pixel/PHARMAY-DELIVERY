@@ -542,31 +542,66 @@ function arNorm(s){ return String(s||'').toLowerCase().replace(/[ًٌٍَُِّ�
    الأساس: كل كلمة لازم تكون *جزء فعلي (substring)* من النص (اسم+باركود+مسلسل) — مفيش تقارب يجيب حاجة غلط.
    الترتيب: يبدأ بالبحث ← الاسم فيه البحث كبداية كلمة ← كل الكلمات بداية كلمات ← الاسم.
    التقارب (أخطاء الكتابة) بيشتغل *بس* لو كلمة واحدة ومفيش ولا نتيجة substring — كملاذ أخير زي «هل تقصد؟». */
+// فلاتر مشتركة على بيانات الصنف (تُبنى بـ data->> غير مُسمّى، أو i.data->> عند التسمية)
+function itemFilters(o, base, pre) {
+  const S = e => pre ? e.replace(/data->>/g, pre + 'data->>') : e;
+  const STOCK = S(`COALESCE(NULLIF(data->>'stock','')::numeric,0)`);
+  const SELL = S(`COALESCE(NULLIF(data->>'sell','')::numeric,0)`);
+  if (o.instock) base.push(`${STOCK} > 0`);
+  if (o.outstock) base.push(`${STOCK} <= 0`);
+  if (o.minp != null) base.push(`${SELL} >= ${base._p(o.minp)}`);
+  if (o.maxp != null) base.push(`${SELL} <= ${base._p(o.maxp)}`);
+  if (o.cat) base.push(`${S("data->>'category'")} = ${base._p(o.cat)}`);
+}
+const ITEM_SORTS = {
+  name: `{SN} ASC`, name_desc: `{SN} DESC`,
+  sell_desc: `{SELL} DESC`, sell_asc: `{SELL} ASC`,
+  stock_desc: `{STOCK} DESC`, stock_asc: `{STOCK} ASC`,
+  sellval_desc: `({STOCK}*{SELL}) DESC`,
+  serial: `COALESCE(NULLIF(data->>'serial','')::numeric,0) ASC`,
+};
 async function searchItems(raw, o) {
   const lim = o.lim, off = o.off || 0;
   const SN = SCOLS ? 'sname' : NAME_NORM_SQL, SA = SCOLS ? 'sall' : AR_NORM_SQL;
+  const STOCK = `COALESCE(NULLIF(data->>'stock','')::numeric,0)`, SELL = `COALESCE(NULLIF(data->>'sell','')::numeric,0)`;
   const toks = String(raw || '').trim().split(/\s+/).filter(Boolean).slice(0, 6).map(arNorm).filter(Boolean);
   const qf = arNorm(raw || '');
-  const base = ["col='items'", 'NOT deleted'];
+  const P = []; const p = v => { P.push(v); return '$' + P.length; };
+  const base = ["col='items'", 'NOT deleted']; base._p = p;
   if (o.low) base.push(`(
     (COALESCE(NULLIF(data->>'min','')::numeric,0)>0 AND COALESCE(NULLIF(data->>'stock','')::numeric,0)<=COALESCE(NULLIF(data->>'min','')::numeric,0))
     OR EXISTS (SELECT 1 FROM docs st WHERE st.col='istats' AND st.id=docs.id
       AND COALESCE(NULLIF(st.data->>'q30','')::numeric,0) > 0
       AND COALESCE(NULLIF(docs.data->>'stock','')::numeric,0) <= COALESCE(NULLIF(st.data->>'q30','')::numeric,0)*0.5)
   )`);
-  if (o.instock) base.push(`COALESCE(NULLIF(data->>'stock','')::numeric,0) > 0`);
-  const B = base.join(' AND ');
-  if (!toks.length) {
-    return (await pool.query(`SELECT id,data FROM docs WHERE ${B} ORDER BY ${SN} LIMIT $1 OFFSET $2`, [lim, off])).rows;
+  itemFilters(o, base);
+  let matchCond = '', rank = null;
+  if (toks.length) {
+    matchCond = ' AND ' + toks.map(t => `${SA} LIKE ${p('%' + t + '%')}`).join(' AND ');
+    const wstart = toks.map(t => `(${SN} LIKE ${p(t + '%')} OR ${SN} LIKE ${p('% ' + t + '%')})`).join(' AND ');
+    rank = `CASE WHEN ${SN} LIKE ${p(qf + '%')} THEN 0 WHEN ${SN} LIKE ${p('% ' + qf + '%')} THEN 1 WHEN ${wstart} THEN 2 ELSE 3 END`;
   }
-  // الأساس: كل كلمة substring (في الاسم/الباركود/المسلسل)
+  let orderBy;
+  if (o.sort && ITEM_SORTS[o.sort]) orderBy = ITEM_SORTS[o.sort].replace(/\{SN\}/g, SN).replace(/\{SELL\}/g, SELL).replace(/\{STOCK\}/g, STOCK) + `, ${SN}`;
+  else if (rank) orderBy = `${rank}, ${SN}`;
+  else orderBy = SN;
+  const lp = p(lim), op = p(off);
+  return (await pool.query(`SELECT id,data FROM docs WHERE ${base.filter(x => typeof x === 'string').join(' AND ')}${matchCond} ORDER BY ${orderBy} LIMIT ${lp} OFFSET ${op}`, P)).rows;
+}
+// فرز حسب بيانات الاستهلاك (الأكثر مبيعًا / قيمة التكلفة / آخر بيع) — JOIN مع istats
+async function itemsByStats(raw, o) {
+  const SA = SCOLS ? 'i.sall' : AR_NORM_SQL.replace(/data->>/g, 'i.data->>');
+  const SNi = SCOLS ? 'i.sname' : NAME_NORM_SQL.replace(/data->>/g, 'i.data->>');
+  const STOCK = `COALESCE(NULLIF(i.data->>'stock','')::numeric,0)`, SELL = `COALESCE(NULLIF(i.data->>'sell','')::numeric,0)`;
+  const Q30 = `COALESCE(NULLIF(s.data->>'q30','')::numeric,0)`, AVG = `COALESCE(NULLIF(s.data->>'avg_cost','')::numeric,0)`;
   const P = []; const p = v => { P.push(v); return '$' + P.length; };
-  const conds = toks.map(t => `${SA} LIKE ${p('%' + t + '%')}`);
-  const wstart = toks.map(t => `(${SN} LIKE ${p(t + '%')} OR ${SN} LIKE ${p('% ' + t + '%')})`).join(' AND ');
-  const rank = `CASE WHEN ${SN} LIKE ${p(qf + '%')} THEN 0 WHEN ${SN} LIKE ${p('% ' + qf + '%')} THEN 1 WHEN ${wstart} THEN 2 ELSE 3 END`;
-  const rows = (await pool.query(
-    `SELECT id,data FROM docs WHERE ${B} AND ${conds.join(' AND ')} ORDER BY ${rank}, ${SN} LIMIT ${p(lim)} OFFSET ${p(off)}`, P)).rows;
-  return rows;
+  const w = [`i.col='items'`, 'NOT i.deleted']; w._p = p;
+  itemFilters(o, w, 'i.');
+  String(raw || '').trim().split(/\s+/).filter(Boolean).slice(0, 6).map(arNorm).filter(Boolean).forEach(t => w.push(`${SA} LIKE ${p('%' + t + '%')}`));
+  const ORD = o.sort === 'sold' ? `${Q30} DESC` : o.sort === 'costval' ? `(${STOCK}*${AVG}) DESC` : `s.data->>'last_sold' DESC`;
+  const lp = p(o.lim), op = p(o.off || 0);
+  return (await pool.query(`SELECT i.id, i.data FROM docs i JOIN docs s ON s.col='istats' AND s.id=i.id
+    WHERE ${w.filter(x => typeof x === 'string').join(' AND ')} ORDER BY ${ORD} NULLS LAST, ${SNi} LIMIT ${lp} OFFSET ${op}`, P)).rows;
 }
 
 app.get('/api/items-search', auth, async (req, res) => {
@@ -582,8 +617,22 @@ app.get('/api/items', auth, async (req, res) => {
   try {
     const lim = Math.min(300, Math.max(1, parseInt(req.query.limit, 10) || 100));
     const off = Math.max(0, parseInt(req.query.offset, 10) || 0);
-    const rows = await searchItems(req.query.q, { lim, off, low: req.query.low === '1', instock: req.query.instock === '1' });
-    res.json(rows.map(r => Object.assign({ id: r.id }, r.data)));
+    const numq = k => { const v = req.query[k]; return (v != null && v !== '' && !isNaN(+v)) ? +v : null; };
+    const sort = String(req.query.sort || '');
+    const o = { lim, off, low: req.query.low === '1', instock: req.query.instock === '1', outstock: req.query.outstock === '1',
+      minp: numq('minp'), maxp: numq('maxp'), cat: req.query.cat || null, sort };
+    const rows = ['sold', 'lastsold', 'costval'].includes(sort) ? await itemsByStats(req.query.q, o) : await searchItems(req.query.q, o);
+    // إثراء ببيانات الاستهلاك (التكلفة/مبيعات ٣٠ي/آخر بيع) لصفحة النتائج
+    const ids = rows.map(r => r.id); const SM = {};
+    if (ids.length) {
+      const st = await pool.query(`SELECT id,data FROM docs WHERE col='istats' AND id = ANY($1)`, [ids]);
+      st.rows.forEach(r => SM[r.id] = r.data);
+    }
+    res.json(rows.map(r => {
+      const d = r.data, s = SM[r.id] || {}, stock = +(d.stock) || 0, cost = +(s.avg_cost) || 0, sell = +(d.sell) || 0;
+      return Object.assign({ id: r.id }, d, { avg_cost: cost, q30: +(s.q30) || 0, last_sold: s.last_sold || '',
+        cost_value: Math.round(stock * cost * 100) / 100, sell_value: Math.round(stock * sell * 100) / 100 });
+    }));
   } catch (e) { res.status(500).json({ error: 'items', detail: e.message }); }
 });
 
@@ -1307,6 +1356,8 @@ app.get('/api/stock-summary', auth, async (_req, res) => {
     )`;
     const s = await pool.query(
       `SELECT count(*)::int AS items,
+        COUNT(*) FILTER (WHERE COALESCE(NULLIF(i.data->>'stock','')::numeric,0) > 0)::int AS in_stock,
+        COUNT(*) FILTER (WHERE COALESCE(NULLIF(i.data->>'stock','')::numeric,0) <= 0)::int AS out_stock,
         COALESCE(SUM(COALESCE(NULLIF(i.data->>'stock','')::numeric,0) * COALESCE(NULLIF(st.data->>'avg_cost','')::numeric,0)),0) AS stock_value,
         COALESCE(SUM(COALESCE(NULLIF(i.data->>'stock','')::numeric,0) * COALESCE(NULLIF(i.data->>'sell','')::numeric,0)),0) AS stock_sell,
         COUNT(*) FILTER (WHERE ${LOW})::int AS low_count
