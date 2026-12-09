@@ -1835,16 +1835,18 @@ function cashMove(type){
 function cashDel(id){confirmDel('حذف هذه الحركة؟',()=>{del('cash',id);toast('تم الحذف','ok')})}
 
 /* ---------- Employees ---------- */
-let empTab='attend', empDays=7, attData=null, attReq=0;
+let empTab='attend', empDays=7, attData=null, attReq=0, empRepQ='', empRepStatus='all';
 function vEmp(v){
   v.innerHTML=`
   <div class="sbar"><div class="seg" style="max-width:440px;flex-wrap:wrap">
+    <button class="${empTab==='rep'?'on':''}" onclick="empTab='rep';vEmp($('#view'))">${icon('report')} تقرير موظف</button>
     <button class="${empTab==='attend'?'on':''}" onclick="empTab='attend';vEmp($('#view'))">${icon('id')} الحضور والانصراف</button>
     <button class="${empTab==='report'?'on':''}" onclick="empTab='report';vEmp($('#view'))">${icon('dash')} تقرير الساعات</button>
     <button class="${empTab==='list'?'on':''}" onclick="empTab='list';vEmp($('#view'))">${icon('users')} الموظفين</button>
   </div></div>
   <div id="empBody"></div>`;
-  if(empTab==='attend'){renderAtt();if(attData===null)loadAtt();}
+  if(empTab==='rep'){renderEmpPicker();}
+  else if(empTab==='attend'){renderAtt();if(attData===null)loadAtt();}
   else if(empTab==='report'){renderReport();if(repData===null)loadReport();}
   else renderEmpList();
 }
@@ -2065,6 +2067,41 @@ function renderAtt(){
     </tr>`).join(''):`<tr><td colspan=5><div class="empty">${icon('id',44)}<div>لا سجلات حضور في الفترة دي · بتظهر بعد مزامنة Genius</div></div></td></tr>`}</tbody>
   </table></div></div>
   ${rows.length?`<p style="color:var(--muted);font-size:12px;margin-top:8px">${num(rows.length)} سجل</p>`:''}`;
+}
+/* تبويب تقرير موظف: بحث بالاسم/الكود + فلاتر، ثم عرض التقرير */
+function renderEmpPicker(){
+  const b=$('#empBody');if(!b)return;
+  b.innerHTML=`<div class="sbar" style="flex-wrap:wrap;gap:8px">
+    <div class="search" style="min-width:230px;flex:1">${icon('search')}<input id="empq" placeholder="ابحث باسم الموظف أو الكود…" value="${esc(empRepQ)}" autocomplete="off"></div>
+    <div class="seg" style="max-width:320px">
+      <button class="${empRepStatus==='all'?'on':''}" onclick="empRepStatus='all';renderEmpPicker()">الكل</button>
+      <button class="${empRepStatus==='active'?'on':''}" onclick="empRepStatus='active';renderEmpPicker()">نشط</button>
+      <button class="${empRepStatus==='off'?'on':''}" onclick="empRepStatus='off';renderEmpPicker()">غير نشط</button>
+    </div>
+  </div>
+  <p style="color:var(--muted);font-size:12.5px;margin:0 0 10px">اختر موظف لعرض تقريره الكامل (حضور · مسحوبات · مرتبات · ورديات) مع إمكانية تحديد الفترة والتبويبات جوّا التقرير.</p>
+  <div id="empPickList"></div>`;
+  renderEmpPickList();
+  const q=$('#empq');if(q){q.oninput=e=>{empRepQ=e.target.value;renderEmpPickList();};}
+}
+function renderEmpPickList(){
+  const el=$('#empPickList');if(!el)return;
+  const raw=empRepQ.trim(), nq=arNormJs(raw);
+  let list=arr('employees');
+  if(empRepStatus==='active')list=list.filter(e=>e.active!==false);
+  else if(empRepStatus==='off')list=list.filter(e=>e.active===false);
+  if(raw)list=list.filter(e=>arNormJs(e.name||'').includes(nq)||String(e.code||'').includes(raw));
+  list=list.sort((a,b)=>(a.name||'').localeCompare(b.name||'','ar'));
+  el.innerHTML=`<div class="card" style="padding:0"><div class="tbl-wrap"><table class="tbl">
+    <thead><tr><th>الاسم</th><th>الكود</th><th>الهاتف</th><th>الحالة</th><th></th></tr></thead>
+    <tbody>${list.length?list.map(e=>`<tr>
+      <td style="font-weight:600">${esc(e.name)}</td><td class="num">${esc(e.code||'—')}</td>
+      <td class="num" dir="ltr" style="text-align:right">${esc(e.phone||'—')}</td>
+      <td>${e.active===false?'<span class="pill n">غير نشط</span>':'<span class="pill g">نشط</span>'}</td>
+      <td><button class="btn pri sm" onclick="empReport('${e.id}')">${icon('report')} عرض التقرير</button></td>
+    </tr>`).join(''):`<tr><td colspan=5><div class="empty">${icon('id',44)}<div>${raw?'لا نتائج مطابقة':'اكتب اسم أو كود الموظف'}</div></div></td></tr>`}</tbody>
+  </table></div></div>
+  <p style="color:var(--muted);font-size:12px;margin-top:8px">${num(list.length)} موظف</p>`;
 }
 function renderEmpList(){
   const b=$('#empBody');if(!b)return;
