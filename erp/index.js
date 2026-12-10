@@ -1279,7 +1279,27 @@ app.get('/api/cheques', auth, async (req, res) => {
   } catch (e) { res.status(500).json({ error: 'cheques', detail: e.message }); }
 });
 
-// ملخّص الحضور اليوم + عدد الموظفين (للوحة التحكم إن احتجناه لاحقًا)
+// ملخّص الحضور اليوم + عدد الموظفين (كارت لوحة التحكم)
+// «موجود دلوقتي» = حضور من غير انصراف، والحضور في آخر ٢٤ ساعة (بتوقيت القاهرة) — عشان انصراف منسي من زمان ما يتحسبش
+app.get('/api/attendance-today', auth, async (req, res) => {
+  try {
+    const re = /^\d{4}-\d{2}-\d{2}$/;
+    const day = re.test(req.query.day || '') ? req.query.day : null;
+    const ARR = "replace(COALESCE(data->>'arrive',''),'T',' ')";
+    const { rows } = await pool.query(`
+      WITH c AS (SELECT now() AT TIME ZONE 'Africa/Cairo' AS t),
+      a AS (SELECT data FROM docs, c WHERE col='attendance' AND NOT deleted
+              AND ((data->>'day') = COALESCE($1, to_char(c.t,'YYYY-MM-DD'))
+                   OR ${ARR} >= to_char(c.t - interval '24 hours','YYYY-MM-DD HH24:MI')))
+      SELECT
+        (SELECT count(DISTINCT data->>'emp_id') FROM a, c WHERE (data->>'day') = COALESCE($1, to_char(c.t,'YYYY-MM-DD')))::int AS today,
+        (SELECT count(DISTINCT data->>'emp_id') FROM a, c WHERE COALESCE(NULLIF(data->>'leave',''), NULLIF(data->>'leave_ts','')) IS NULL
+            AND ${ARR} >= to_char(c.t - interval '24 hours','YYYY-MM-DD HH24:MI'))::int AS present,
+        (SELECT max(${ARR}) FROM a) AS last_arrive`, [day]);
+    const r = rows[0] || {};
+    res.json({ day: day || '', today: r.today || 0, present: r.present || 0, last_arrive: r.last_arrive || '' });
+  } catch (e) { res.status(500).json({ error: 'att-today', detail: e.message }); }
+});
 // تقرير معدلات الاستهلاك — كل الأصناف اللي بتتحرك، بفترة (٣٠/٩٠ يوم)
 app.get('/api/consumption', auth, async (req, res) => {
   try {

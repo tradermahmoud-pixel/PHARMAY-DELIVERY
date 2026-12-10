@@ -509,7 +509,7 @@ function render(){
 }
 
 /* ---------- Dashboard ---------- */
-let salesSummary=null, stockSum=null, dashCash=null, summaryAt=0, summaryLoading=false;
+let salesSummary=null, stockSum=null, dashCash=null, attToday=null, summaryAt=0, summaryLoading=false;
 function isoLocal(off){const d=new Date();d.setDate(d.getDate()-(off||0));return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
 // رصيد الخزنة للوحة: الفعلي من Genius لو متزامن، وإلا اليدوي لو فيه حركات، وإلا — (مش متزامن)
 function dashCashBalance(){
@@ -525,10 +525,17 @@ function refreshSummary(force){
     fetch(B+'/api/sales-summary',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null),
     fetch(B+'/api/stock-summary',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null),
     fetch(B+'/api/parties-summary',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null),
-    fetch(B+'/api/cash-genius?days=1',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null)
-  ]).then(([s,st,ps,cg])=>{if(s)salesSummary=s;if(st)stockSum=st;if(ps)partiesSum=ps;if(cg)dashCash=cg;summaryAt=Date.now();if(route==='dash'){const vv=$('#view');if(vv)vDash(vv);}})
+    fetch(B+'/api/cash-genius?days=1',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null),
+    canSee('emp')?fetch(B+'/api/attendance-today',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null):Promise.resolve(null)
+  ]).then(([s,st,ps,cg,at])=>{if(s)salesSummary=s;if(st)stockSum=st;if(ps)partiesSum=ps;if(cg)dashCash=cg;if(at)attToday=at;summaryAt=Date.now();if(route==='dash'){const vv=$('#view');if(vv)vDash(vv);}})
     .finally(()=>{summaryLoading=false});
 }
+// كارت الحضور: الموجودين دلوقتي + اللي حضروا النهاردة — بيفتح صفحة الحضور على «الموجودين دلوقتي»
+function attCardHtml(){const a=attToday;
+  return `<div class="kpi clk" onclick="openAttToday()"><div class="t">${icon('id')} الحضور دلوقتي</div>
+    <div class="v" style="color:${a&&a.present?'var(--ok)':'inherit'}">${a?num(a.present)+' <small>موظف</small>':'<small>—</small>'}</div>
+    <div class="s">${a?`حضروا النهاردة ${num(a.today)}${a.last_arrive?' · آخر حضور '+esc(String(a.last_arrive).slice(11,16)):''}`:'بحمّل…'}</div></div>`;}
+function openAttToday(){empTab='attend';empDays=1;attNowOnly=true;attData=null;go('emp');}
 function vDash(v){
   refreshSummary();
   const S=salesSummary||{daily:[],top:[]};
@@ -547,6 +554,7 @@ function vDash(v){
   v.innerHTML=`
   <div class="kpis">
     <div class="kpi accent hero clk" onclick="go('invoices')"><div class="t">${icon('pos')} مبيعات اليوم</div><div class="v">${money(tSales)}</div><div class="s">${today.n} فاتورة · أمس ${moneyp(yest.sales)}</div></div>
+    ${canSee('emp')?attCardHtml():''}
     <div class="kpi clk" onclick="go('fin')"><div class="t">${icon('profit')} ربح اليوم</div><div class="v">${money(tProfit)}</div><div class="s">هامش ${tSales?Math.round(tProfit/tSales*100):0}%</div></div>
     <div class="kpi clk" onclick="go('cash')"><div class="t">${icon('cash')} رصيد الخزنة</div><div class="v">${cashV===null?'<small>—</small>':money(cashV)}</div><div class="s">${cashV===null?'شغّل مزامنة الخزنة':'صافي النقدية (Genius)'}</div></div>
     <div class="kpi clk" onclick="go('items')"><div class="t">${icon('box')} قيمة المخزون</div><div class="v">${money(SS.stock_value)}</div><div class="s">${num(SS.items)} صنف</div></div>
@@ -1939,7 +1947,7 @@ function cashMove(type){
 function cashDel(id){confirmDel('حذف هذه الحركة؟',()=>{del('cash',id);toast('تم الحذف','ok')})}
 
 /* ---------- Employees ---------- */
-let empTab='attend', empDays=7, attData=null, attReq=0, empRepQ='', empRepStatus='all', erFrom='', erTo='', erBand='all';
+let empTab='attend', empDays=7, attNowOnly=false, attData=null, attReq=0, empRepQ='', empRepStatus='all', erFrom='', erTo='', erBand='all';
 function vEmp(v){
   v.innerHTML=`
   <div class="sbar"><div class="seg" style="max-width:440px;flex-wrap:wrap">
@@ -2296,9 +2304,13 @@ function renderAtt(){
   const DS=[[1,'النهاردة'],[7,'أسبوع'],[30,'شهر']];
   const tm=s=>s?String(s).slice(11,16):'—';
   const hoursOf=a=>{if(a.arrive_ts&&a.leave_ts){const h=(a.leave_ts-a.arrive_ts)/3600000;return h>0&&h<24?h.toFixed(1)+'س':''}return ''};
-  const head=`<div class="sbar"><div class="seg">${DS.map(d=>`<button class="${empDays===d[0]?'on':''}" onclick="empDays=${d[0]};loadAtt()">${d[1]}</button>`).join('')}</div><div class="sp" style="flex:1"></div><button class="btn sm" onclick="loadAtt()">${icon('chk')} تحديث</button></div>`;
-  const rows=attData;
+  const isNow=a=>!a.leave&&!a.leave_ts&&a.arrive_ts&&(Date.now()-(+a.arrive_ts))<864e5; // نفس تعريف كارت الرئيسية (آخر ٢٤ ساعة)
+  const head=`<div class="sbar" style="flex-wrap:wrap;gap:8px"><div class="seg">${DS.map(d=>`<button class="${empDays===d[0]?'on':''}" onclick="empDays=${d[0]};loadAtt()">${d[1]}</button>`).join('')}</div>
+    <div class="seg"><button class="${attNowOnly?'':'on'}" onclick="attNowOnly=false;renderAtt()">كل السجلات</button><button class="${attNowOnly?'on':''}" onclick="attNowOnly=true;renderAtt()">الموجودين دلوقتي</button></div>
+    <div class="sp" style="flex:1"></div><button class="btn sm" onclick="loadAtt()">${icon('chk')} تحديث</button></div>`;
+  let rows=attData;
   if(rows===null){b.innerHTML=head+`<div class="empty">${icon('id',44)}<div>بحمّل…</div></div>`;return;}
+  if(attNowOnly){const seen=new Set();rows=rows.filter(isNow).filter(a=>{const k=a.emp_id||a.emp_name;if(seen.has(k))return false;seen.add(k);return true;});}
   b.innerHTML=head+`<div class="card"><div class="tbl-wrap"><table class="tbl">
     <thead><tr><th>الموظف</th><th>اليوم</th><th>الحضور</th><th>الانصراف</th><th>ساعات</th></tr></thead>
     <tbody>${rows.length?rows.map(a=>`<tr>
@@ -2307,9 +2319,9 @@ function renderAtt(){
       <td class="num">${tm(a.arrive)}</td>
       <td class="num">${a.leave?tm(a.leave):'<span class="pill g">لسه حاضر</span>'}</td>
       <td class="num">${hoursOf(a)||'—'}</td>
-    </tr>`).join(''):`<tr><td colspan=5><div class="empty">${icon('id',44)}<div>لا سجلات حضور في الفترة دي · بتظهر بعد مزامنة Genius</div></div></td></tr>`}</tbody>
+    </tr>`).join(''):`<tr><td colspan=5><div class="empty">${icon('id',44)}<div>${attNowOnly?'مفيش حد حاضر دلوقتي (من غير انصراف)':'لا سجلات حضور في الفترة دي · بتظهر بعد مزامنة Genius'}</div></div></td></tr>`}</tbody>
   </table></div></div>
-  ${rows.length?`<p style="color:var(--muted);font-size:12px;margin-top:8px">${num(rows.length)} سجل</p>`:''}`;
+  ${rows.length?`<p style="color:var(--muted);font-size:12px;margin-top:8px">${num(rows.length)} ${attNowOnly?'موظف حاضر دلوقتي (حضور من غير انصراف في آخر ٢٤ ساعة)':'سجل'}</p>`:''}`;
 }
 /* منشئ تقرير موظف مرن: الاسم/الكود + الفترة + البند */
 const EMP_BANDS=[['all','الكل (حضور + مسحوبات + مرتبات + ورديات)'],['att','الحضور فقط'],['cash','المسحوبات والمرتبات'],['shifts','الورديات']];
