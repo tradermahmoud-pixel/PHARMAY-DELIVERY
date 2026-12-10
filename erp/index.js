@@ -636,6 +636,17 @@ app.get('/api/items', auth, async (req, res) => {
   } catch (e) { res.status(500).json({ error: 'items', detail: e.message }); }
 });
 
+// أسعار البيع لأصناف بالأرقام (لشاشة مراجعة أمر الشراء) → { itm: sell }
+app.get('/api/items-sell', auth, async (req, res) => {
+  try {
+    const ids = String(req.query.ids || '').split(',').map(x => parseInt(x, 10)).filter(n => n > 0).slice(0, 500).map(n => 'gen_' + n);
+    if (!ids.length) return res.json({});
+    const { rows } = await pool.query(`SELECT id, data->>'sell' AS sell FROM docs WHERE col='items' AND NOT deleted AND id = ANY($1)`, [ids]);
+    const out = {}; rows.forEach(r => { out[r.id.replace('gen_', '')] = +r.sell || 0; });
+    res.json(out);
+  } catch (e) { res.status(500).json({ error: 'items-sell', detail: e.message }); }
+});
+
 // النواقص وأمر الشراء — يجمع المخزون الحالي مع معدلات البيع (istats) ويقترح كميات الطلب
 app.get('/api/purchase-suggest', auth, async (req, res) => {
   try {
@@ -805,7 +816,7 @@ app.post('/api/po', auth, async (req, res) => {
     const b = req.body || {};
     const id = String(b.id || ('po_' + Date.now()));
     const lines = Array.isArray(b.lines) ? b.lines.filter(l => l && l.itm && (+l.qty) > 0).map(l => ({
-      itm: parseInt(l.itm, 10), name: String(l.name || ''), qty: +l.qty, price: +l.price || 0,
+      itm: parseInt(l.itm, 10), name: String(l.name || ''), qty: +l.qty, price: +l.price || 0, sell: +l.sell || 0,
       disc: +l.disc || 0, exp: /^\d{4}-\d{2}-\d{2}$/.test(l.exp || '') ? l.exp : null,
     })) : [];
     if (!lines.length) return res.status(400).json({ error: 'لا توجد أصناف' });

@@ -308,6 +308,9 @@ label.fld>span{display:block;margin-bottom:5px}
 .tbl .ib.dng:hover{background:var(--danger-bg);color:var(--danger)}
 /* بطاقات المنتجات في الكاشير أوضح */
 .prod:hover{border-color:var(--brand);box-shadow:var(--shadow-lg);transform:translateY(-2px)}
+.kbd{display:inline-block;font:600 11.5px/1.4 ui-monospace,Consolas,monospace;padding:1px 6px;border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;background:var(--surface);color:var(--ink);white-space:nowrap;direction:ltr}
+.kbd-hint{margin-top:8px;font-size:12px;color:var(--muted);line-height:2}
+@media (hover:none){.kbd-hint{display:none}}
 </style>
 </head>
 <body>
@@ -1021,7 +1024,7 @@ function copyFin(){
 
 let purchTab='suggest', purchCover=14, purchQ='', purchAll=false, purchVital=false, purchUrg='all', purchSort='urgent', purchData=null, purchReq=0;
 let purchSel=new Set(), purchVend='', purchShow=200, purchView=null;  // تحديد الأصناف + فلتر المورد + عدد المعروض
-let poCart=[];  // [{itm,name,qty,price}]
+let poCart=[];  // [{itm,name,qty,price,sell,disc,exp}] — price = سعر الشرا الصافي، sell = سعر البيع (للحساب)
 function vPurch(v){
   v.innerHTML=`
   <div class="sbar">
@@ -1187,7 +1190,7 @@ function impBuildPO(){
   if(!vv)return toast('المورد مش موجود في القائمة','err');
   const good=(impResult||[]).filter(r=>r.matched&&(+r.qty>0));
   if(!good.length)return toast('مفيش أسطر مطابقة بكمية','err');
-  poCart=good.map(r=>{const cd=(r.candidates||[]).find(x=>x.id===r.matched)||{};return {itm:itmNum(r.matched),name:cd.name||r.name,qty:+r.qty||1,price:+r.pur_price||0,disc:+r.disc||0,exp:r.exp||null};});
+  poCart=good.map(r=>{const cd=(r.candidates||[]).find(x=>x.id===r.matched)||{};return {itm:itmNum(r.matched),name:cd.name||r.name,qty:+r.qty||1,price:+r.pur_price||0,sell:+cd.sell||+r.pub_price||0,disc:+r.disc||0,exp:r.exp||null};});
   poEdit=null;impVendor=vv.name;
   purchTab='po';
   poReview(true);
@@ -1286,8 +1289,8 @@ function loadPurchSuggest(){
 function itmNum(id){return parseInt(String(id).replace(/^gen_/,''),10);}
 function inCart(itm){return poCart.some(l=>l.itm===itm);}
 function psCost(r){return +r.last_cost||+r.avg_cost||0;}           // آخر تكلفة، ولو مفيش شراء متزامن: متوسط التكلفة
-function psLine(r){return {itm:itmNum(r.id),name:r.name||'',qty:Math.max(1,+r.suggest||1),price:psCost(r),disc:0,exp:null};}
-function cartAdd(itm,name,qty,price){ if(inCart(itm)){toast('الصنف مضاف بالفعل','err');return;} poCart.push({itm,name,qty:+qty||1,price:+price||0,disc:0,exp:null}); toast('اتضاف لأمر الشراء ✓','ok'); vPurch($('#view')); }
+function psLine(r){return {itm:itmNum(r.id),name:r.name||'',qty:Math.max(1,+r.suggest||1),price:psCost(r),sell:+r.sell||0,disc:0,exp:null};}
+function cartAdd(itm,name,qty,price,sell){ if(inCart(itm)){toast('الصنف مضاف بالفعل','err');return;} poCart.push({itm,name,qty:+qty||1,price:+price||0,sell:+sell||0,disc:0,exp:null}); toast('اتضاف لأمر الشراء ✓','ok'); vPurch($('#view')); }
 function toggleVital(id,on){
   MZ.post('/api/vital',{id,vital:on}).then(()=>{loadPurchSuggest();toast(on?'اتعلّم حيوي ⭐':'اتشال من الحيوي','ok');}).catch(()=>toast('تعذّر','err'));
 }
@@ -1429,7 +1432,7 @@ function renderPurchSuggest(){
       <td class="num">${c?`<b>${moneyp(c)}</b>${r.last_cost?'':'<div style="font-size:10.5px;color:var(--muted)">متوسط</div>'}`:'—'}${+r.sell?`<div style="font-size:10.5px;color:var(--muted)">بيع ${moneyp(r.sell)}</div>`:''}</td>
       <td style="font-size:12.5px;min-width:110px">${r.last_vendor?`<span style="cursor:pointer" title="اعرض نواقص المورد ده بس" onclick="purchVend=this.dataset.v;purchShow=200;renderPurchSuggest()" data-v="${esc(r.last_vendor)}">${esc(r.last_vendor)}</span>${r.last_pur?`<div style="font-size:10.5px;color:var(--muted)">${esc(r.last_pur)}</div>`:''}`:'<span style="color:var(--muted)">—</span>'}</td>
       <td class="num"><b style="color:var(--brand)">${num(r.suggest)}</b></td>
-      <td class="num" style="white-space:nowrap">${inCart(it)?'<span class="pill g">مضاف</span>':`<button class="ic-btn" title="أضف لأمر الشراء" onclick="cartAdd(${it},'${esc(nm)}',${+r.suggest||1},${c})">${icon('plus')}</button>`}</td>
+      <td class="num" style="white-space:nowrap">${inCart(it)?'<span class="pill g">مضاف</span>':`<button class="ic-btn" title="أضف لأمر الشراء" onclick="cartAdd(${it},'${esc(nm)}',${+r.suggest||1},${c},${+r.sell||0})">${icon('plus')}</button>`}</td>
     </tr>`}).join(''):`<tr><td colspan=12><div class="empty">${icon('chk',44)}<div>${purchVital?'مفيش نواقص في الأصناف الحيوية 👍':(purchUrg!=='all'||purchVend)?'مفيش أصناف بالفلتر ده':purchAll?'لا أصناف':'مفيش نواقص — كل الأصناف كفايتها كويسة 👍'}</div></div></td></tr>`}</tbody>
   </table></div>
   ${view.length>shown.length?`<div style="display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap;padding:12px">
@@ -1453,56 +1456,192 @@ function poEditOpen(id){
   const p=(poData||[]).find(x=>x.id===id);
   if(!p){toast('مش لاقي الأمر','err');return;}
   poEdit={id:p.id,no:p.no,vendor_name:p.vendor_name||'',notes:p.notes||''};
-  poCart=(p.lines||[]).map(l=>({itm:l.itm,name:l.name,qty:+l.qty||1,price:+l.price||0,disc:+l.disc||0,exp:l.exp||null}));
+  poCart=(p.lines||[]).map(l=>({itm:l.itm,name:l.name,qty:+l.qty||1,price:+l.price||0,sell:+l.sell||0,disc:+l.disc||0,exp:l.exp||null}));
   poReview();
 }
 function poReview(fresh){
   if(fresh)poEdit=null;
   if(!poCart.length)return toast('أمر الشراء فاضي','err');
+  // الخصم القديم (على سعر الشرا) بيتطبّق على السعر نفسه: سعر الشرا = الصافي، والخصم٪ هنا بقى من سعر البيع
+  poCart.forEach(l=>{l.sell=+l.sell||0;
+    if(+l.disc>0&&+l.price>0)l.price=r2(+l.price*(1-(+l.disc)/100));
+    else if(+l.disc>0&&l.sell>0)l.price=r2(l.sell*(1-(+l.disc)/100)); // خصم من غير سعر شرا (فاتورة مورد مستوردة) = خصم من سعر البيع — ظاهر وقابل للتعديل
+    l.disc=0;});
   const vopts=arr('vendors').map(x=>`<option value="${esc(x.name)}">`).join('');
-  const lines=poCart.map((l,i)=>{const net=(+l.price||0)*(1-(+l.disc||0)/100);return `<tr>
+  const lines=poCart.map((l,i)=>{const sd=poSDisc(l);return `<tr>
     <td style="font-weight:600;min-width:120px">${esc(l.name)}</td>
-    <td style="width:72px"><input id="poq_${i}" type="number" min="1" step="1" value="${l.qty}" style="width:66px;text-align:center" oninput="poRecalc(${i})"></td>
-    <td style="width:92px"><input id="pop_${i}" type="number" min="0" step="0.01" value="${l.price||''}" placeholder="تلقائي" style="width:86px;text-align:center" oninput="poRecalc(${i})"></td>
-    <td style="width:66px"><input id="pod_${i}" type="number" min="0" max="100" step="0.5" value="${l.disc||''}" placeholder="٪" style="width:60px;text-align:center" oninput="poRecalc(${i})"></td>
-    <td style="width:120px"><input id="poe_${i}" type="date" value="${esc(l.exp||'')}" style="width:116px"></td>
-    <td style="width:80px" class="num"><span id="pon_${i}">${net?moneyp(net*(+l.qty||0)):'—'}</span></td>
-    <td style="width:34px"><button class="ic-btn" title="حذف" onclick="poCart.splice(${i},1);closeModal();poReview()">${icon('trash')}</button></td>
+    <td style="width:64px"><input id="poq_${i}" type="number" min="1" step="1" value="${l.qty}" style="width:58px;text-align:center" oninput="poRecalc(${i})"></td>
+    <td style="width:86px"><input id="pos_${i}" type="number" min="0" step="0.01" value="${l.sell||''}" placeholder="—" title="سعر البيع (الجمهور) — للحساب بس" style="width:80px;text-align:center" oninput="poSell(${i})"></td>
+    <td style="width:70px"><input id="pod_${i}" type="number" step="0.01" value="${sd===''?'':sd}" placeholder="٪" title="الخصم٪ من سعر البيع" style="width:64px;text-align:center" oninput="poDisc(${i})"></td>
+    <td style="width:86px"><input id="pop_${i}" type="number" min="0" step="0.01" value="${l.price||''}" placeholder="تلقائي" style="width:80px;text-align:center" oninput="poPrice(${i})"></td>
+    <td style="width:100px"><input id="poe_${i}" type="text" inputmode="numeric" autocomplete="off" placeholder="MM/YYYY" value="${esc(expFmt(l.exp||''))}" style="width:94px;text-align:center" dir="ltr" oninput="poExpType(this,event)" onblur="poExpBlur(${i})"></td>
+    <td style="width:80px" class="num"><span id="pon_${i}">${+l.price?moneyp(r2(l.price*(+l.qty||0))):'—'}</span></td>
+    <td style="width:34px"><button class="ic-btn" title="حذف" onclick="poReadLines();poCart.splice(${i},1);closeModal();poReview()">${icon('trash')}</button></td>
   </tr>`}).join('');
   modal(poEdit?('تعديل أمر الشراء #'+esc(poEdit.no||'')):'أمر شراء / فاتورة شراء',`
     <label class="fld"><span>المورد (بالاسم أو الكود) *</span>
       <input id="po_vend" list="po_vlist" placeholder="اكتب اسم المورد" autocomplete="off" value="${esc(poEdit?poEdit.vendor_name:'')}">
       <datalist id="po_vlist">${vopts}</datalist></label>
     <div class="tbl-wrap" style="max-height:44vh;overflow:auto"><table class="tbl">
-      <thead><tr><th>الصنف</th><th>كمية</th><th>سعر الشرا</th><th>خصم٪</th><th>الصلاحية</th><th>الصافي</th><th></th></tr></thead>
-      <tbody>${lines||`<tr><td colspan=7><div class="empty">فاضي</div></td></tr>`}</tbody></table></div>
+      <thead><tr><th>الصنف</th><th>كمية</th><th>سعر البيع</th><th>خصم٪ من البيع</th><th>سعر الشرا</th><th>الصلاحية</th><th>الصافي</th><th></th></tr></thead>
+      <tbody>${lines||`<tr><td colspan=8><div class="empty">فاضي</div></td></tr>`}</tbody></table></div>
     <div style="text-align:left;font-weight:700;margin:6px 2px">الإجمالي: <span id="po_tot">—</span></div>
     <label class="fld"><span>ملاحظات</span><input id="po_notes" placeholder="اختياري" value="${esc(poEdit?poEdit.notes:'')}"></label>
-    <p style="color:var(--muted);font-size:12px;margin:8px 0 0">«تحويل لـ Genius» بيسجّل الأمر كمعلّق — وبيتكتب فعليًا كفاتورة شراء على Genius لما تشغّل أداة الأجنت. سعر الشرا الفاضي هيتحدّد تلقائيًا من آخر سعر. الخصم٪ بيتخصم من سعر الشرا لحساب التكلفة الصافية. الصلاحية بتحدّد شريحة المخزون.</p>
+    <p style="color:var(--muted);font-size:12px;margin:8px 0 0">اكتب <b>خصم٪ من سعر البيع</b> وسعر الشرا يتحسب لوحده، أو اكتب <b>سعر الشرا</b> والخصم يتحسب لوحده. سعر البيع (الجمهور) جاي من Genius وللحساب بس، مش بيتغيّر. سعر الشرا الفاضي هيتحدّد تلقائيًا من آخر سعر. «تحويل لفاتورة شراء» بيسجّل الأمر كمعلّق ويتكتب على Genius لما تشغّل أداة الأجنت. الصلاحية بتحدّد شريحة المخزون.</p>
+    <div class="kbd-hint">⌨️ <kbd class="kbd">Enter</kbd> الخانة اللي بعدها · <kbd class="kbd">↑↓</kbd> الصنف اللي فوق/تحت · <kbd class="kbd">Ctrl+S</kbd> حفظ أمر شراء · <kbd class="kbd">Ctrl+Enter</kbd> تحويل لفاتورة · <kbd class="kbd">Ctrl+Del</kbd> حذف الصنف · <kbd class="kbd">F2</kbd> المورد · <kbd class="kbd">?</kbd> كل الاختصارات</div>
     <div style="margin-top:10px"><button class="btn" onclick="poSubmit('draft')">${icon('chk')} حفظ كأمر شراء (مسودة)</button></div>
   `,'تحويل لفاتورة شراء على Genius',()=>poSubmit('pending'),'lg');
-  setTimeout(poRecalcAll,30);
+  setTimeout(()=>{poRecalcAll();poFillSell();poKeysWire();const v=$('#po_vend');if(v&&v.value.trim())poFocus(poEl('poq',0));},30);
+}
+const r2=x=>Math.round((+x||0)*100)/100;
+function poSDisc(l){return (+l.sell>0&&+l.price>0)?r2((1-l.price/l.sell)*100):'';}
+function poEl(k,i){return document.getElementById(k+'_'+i);}
+function poMarkDisc(i){const e=poEl('pod',i);if(e)e.style.color=(+e.value<0)?'var(--danger)':'';} // سعر الشرا أعلى من البيع
+// سعر الشرا ← الخصم٪
+function poPrice(i){const l=poCart[i];if(!l)return;l.price=+(poEl('pop',i)||{}).value||0;const d=poEl('pod',i);if(d)d.value=poSDisc(l);poMarkDisc(i);poRecalc(i);}
+// الخصم٪ ← سعر الشرا
+function poDisc(i){const l=poCart[i];if(!l)return;const d=(poEl('pod',i)||{}).value;
+  if(+l.sell>0&&d!==''&&d!=null){l.price=r2(l.sell*(1-(+d||0)/100));const p=poEl('pop',i);if(p)p.value=l.price||'';}
+  else if(!(+l.sell>0)&&d!=='')toast('اكتب سعر البيع الأول عشان الخصم يتحسب','err');
+  poMarkDisc(i);poRecalc(i);}
+// سعر البيع اتغيّر: لو فيه سعر شرا يتحسب الخصم، ولو فيه خصم بس يتحسب السعر
+function poSell(i){const l=poCart[i];if(!l)return;l.sell=+(poEl('pos',i)||{}).value||0;
+  const d=poEl('pod',i);if(+l.price>0){if(d)d.value=poSDisc(l);}else if(d&&d.value!==''&&l.sell>0){l.price=r2(l.sell*(1-(+d.value||0)/100));const p=poEl('pop',i);if(p)p.value=l.price;}
+  poMarkDisc(i);poRecalc(i);}
+// أسعار البيع الناقصة (أوامر قديمة/أسطر من غير سعر بيع) من Genius
+function poFillSell(){
+  const need=poCart.filter(l=>!(+l.sell>0)).map(l=>l.itm);if(!need.length)return;
+  fetch((window.__BASE__||'')+'/api/items-sell?ids='+need.slice(0,500).join(','),{credentials:'same-origin'}).then(r=>r.ok?r.json():{}).then(m=>{
+    poCart.forEach((l,i)=>{if(+l.sell>0||!m||!(+m[l.itm]>0))return;l.sell=+m[l.itm];const s=poEl('pos',i);if(!s)return;s.value=l.sell;const d=poEl('pod',i);if(d&&+l.price>0)d.value=poSDisc(l);poMarkDisc(i);});
+    poRecalcTotal();
+  }).catch(()=>{});
 }
 function poReadLines(){
   poCart.forEach((l,i)=>{
-    const q=document.getElementById('poq_'+i),p=document.getElementById('pop_'+i),d=document.getElementById('pod_'+i),e=document.getElementById('poe_'+i);
-    if(q)l.qty=+q.value||l.qty; if(p)l.price=+p.value||0; if(d)l.disc=+d.value||0; if(e)l.exp=e.value||null;
+    const q=poEl('poq',i),p=poEl('pop',i),s=poEl('pos',i),e=poEl('poe',i);
+    if(q)l.qty=+q.value||l.qty; if(p)l.price=+p.value||0; if(s)l.sell=+s.value||0; l.disc=0;
+    if(e){const x=expParse(e.value);l._expBad=(x===null);l.exp=x||null;}
   });
 }
 function poRecalc(i){
   poReadLines();const l=poCart[i];if(!l)return;
-  const net=(+l.price||0)*(1-(+l.disc||0)/100)*(+l.qty||0);
-  const el=document.getElementById('pon_'+i);if(el)el.textContent=net?moneyp(net):'—';
+  const net=(+l.price||0)*(+l.qty||0);
+  const el=poEl('pon',i);if(el)el.textContent=net?moneyp(r2(net)):'—';
   poRecalcTotal();
 }
-function poRecalcTotal(){const t=poCart.reduce((s,l)=>s+(+l.price||0)*(1-(+l.disc||0)/100)*(+l.qty||0),0);const el=document.getElementById('po_tot');if(el)el.textContent=money(t);}
-function poRecalcAll(){poCart.forEach((_,i)=>poRecalc(i));poRecalcTotal();}
+function poRecalcTotal(){
+  const t=poCart.reduce((s,l)=>s+(+l.price||0)*(+l.qty||0),0);
+  const sl=poCart.filter(l=>+l.sell>0&&+l.price>0), sv=sl.reduce((s,l)=>s+l.sell*(+l.qty||0),0), pv=sl.reduce((s,l)=>s+l.price*(+l.qty||0),0);
+  const el=document.getElementById('po_tot');if(el)el.innerHTML=money(r2(t))+(sv?` <span style="font-weight:400;color:var(--muted);font-size:12.5px">· بالبيع ${moneyp(r2(sv))} · متوسط الخصم ${num(r2((1-pv/sv)*100))}٪</span>`:'');
+}
+function poRecalcAll(){poCart.forEach((_,i)=>{const el=poEl('pon',i);const l=poCart[i];if(el)el.textContent=+l.price?moneyp(r2(l.price*(+l.qty||0))):'—';poMarkDisc(i);});poRecalcTotal();}
+/* ===== الصلاحية بالكيبورد: 1026 / 10/26 / 10/2026 / 2026-10 / 15/10/2026 ===== */
+function expParse(v){
+  v=String(v==null?'':v).trim().replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[-.\s\\]+/g,'/');
+  if(!v)return '';
+  let y,m,d=1,x;
+  const Y=s=>s.length===2?2000+(+s):+s;
+  if((x=/^(\d{1,2})\/(\d{2}|\d{4})$/.exec(v))){m=+x[1];y=Y(x[2]);}
+  else if((x=/^(\d{4})\/(\d{1,2})(?:\/(\d{1,2}))?$/.exec(v))){y=+x[1];m=+x[2];d=x[3]?+x[3]:1;}
+  else if((x=/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/.exec(v))){d=+x[1];m=+x[2];y=Y(x[3]);}
+  else if(/^\d{4}$/.test(v)){m=+v.slice(0,2);y=Y(v.slice(2));}
+  else if(/^\d{6}$/.test(v)){m=+v.slice(0,2);y=+v.slice(2);}
+  else if(/^\d{8}$/.test(v)){d=+v.slice(0,2);m=+v.slice(2,4);y=+v.slice(4);}
+  else return null;
+  if(!(m>=1&&m<=12)||!(d>=1&&d<=31)||!(y>=2000&&y<=2099))return null;
+  return y+'-'+String(m).padStart(2,'0')+'-'+String(d).padStart(2,'0');
+}
+function expFmt(iso){const x=/^(\d{4})-(\d{2})-(\d{2})$/.exec(iso||'');if(!x)return iso||'';return (x[3]==='01'?'':x[3]+'/')+x[2]+'/'+x[1];}
+function poExpType(el,ev){ // بيحط «/» لوحده بعد الشهر
+  if(ev&&ev.inputType&&ev.inputType.indexOf('delete')===0)return;
+  let v=el.value.replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[^\d\/]/g,'');
+  if(/^\d{2}$/.test(v)&&+v>=1&&+v<=12)v+='/';
+  if(v!==el.value)el.value=v;
+  el.style.borderColor='';
+}
+function poExpBlur(i){const el=poEl('poe',i);if(!el)return;const p=expParse(el.value);
+  if(p===null){el.style.borderColor='var(--danger)';el.title='تاريخ مش مفهوم — اكتبه زي 10/2026';}
+  else{el.style.borderColor='';el.title='';el.value=p?expFmt(p):'';}}
+
+/* ===== التنقّل بالكيبورد في أمر/فاتورة الشراء — بترتيب الإدخال =====
+   Enter: الخانة اللي بعدها (كمية ← خصم٪ ← سعر الشرا ← الصلاحية ← الصنف اللي بعده) · Shift+Enter: اللي قبلها
+   ↑/↓: نفس الخانة في الصنف اللي فوق/تحت · Ctrl+S: حفظ كأمر شراء · Ctrl+Enter: تحويل لفاتورة
+   Ctrl+Delete: حذف الصنف · F2: المورد · Esc: إغلاق */
+const PO_ORDER=['q','s','d','p','e'];
+function poFieldList(){const out=[];poCart.forEach((l,i)=>PO_ORDER.forEach(f=>{
+  const el=poEl('po'+f,i);if(!el)return;if(f==='s'&&+el.value>0)return; // سعر البيع موجود → نعدّيه
+  out.push(el);}));return out;}
+function poFocus(el){if(!el)return;el.focus();try{el.select();}catch(e){}}
+function poKey(e){
+  const t=e.target, ctrl=e.ctrlKey||e.metaKey;
+  const m=/^po([qsdpe])_(\d+)$/.exec(t.id||'');
+  if(ctrl&&(e.key==='s'||e.key==='S'||e.code==='KeyS')){e.preventDefault();e.stopPropagation();poSubmit('draft');return;}
+  if(ctrl&&e.key==='Enter'){e.preventDefault();e.stopPropagation();poSubmit('pending');return;}
+  if(e.key==='F2'){e.preventDefault();poFocus($('#po_vend'));return;}
+  if(ctrl&&e.key==='Delete'&&m){e.preventDefault();const i=+m[2];poReadLines();poCart.splice(i,1);
+    if(!poCart.length){closeModal();toast('أمر الشراء فضي','ok');vPurch($('#view'));return;}
+    const vn=fval('po_vend'),nt=fval('po_notes');closeModal();poReview();
+    setTimeout(()=>{const v=$('#po_vend');if(v)v.value=vn;const n=$('#po_notes');if(n)n.value=nt;poFocus(poEl('poq',Math.min(i,poCart.length-1)));},60);return;}
+  if(t.id==='po_vend'&&e.key==='Enter'&&!ctrl){setTimeout(()=>poFocus(poEl('poq',0)),0);return;}
+  if(!m)return;
+  const f=m[1], i=+m[2];
+  if(e.key==='Enter'&&!ctrl){
+    e.preventDefault();
+    const L=poFieldList();const k=L.indexOf(t);
+    const nx=e.shiftKey?L[k-1]:L[k+1];
+    if(nx)poFocus(nx);else if(!e.shiftKey)poFocus($('#po_notes'));
+    return;}
+  if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+    e.preventDefault();
+    const j=i+(e.key==='ArrowDown'?1:-1);const el=poEl('po'+f,j);if(el)poFocus(el);
+    return;}
+}
+function poKeysWire(){
+  const md=$('#modal-root .modal');if(!md||md.__poKeys)return;md.__poKeys=1;
+  md.addEventListener('keydown',poKey);
+  md.addEventListener('focusin',e=>{const t=e.target;if(/^po[qsdpe]_\d+$/.test(t.id||'')){setTimeout(()=>{try{t.select();}catch(x){}},0);}});
+}
+
+/* ===== اختصارات عامة ===== */
+const KB_NAV=[['Digit1','dash','لوحة التحكم'],['Digit2','invoices','الفواتير'],['Digit3','items','الأصناف والمخزون'],['Digit4','purch','المشتريات والنواقص'],['Digit5','stockcard','حركة الأصناف'],['Digit6','cust','العملاء'],['Digit7','vend','الموردين'],['Digit8','cash','الخزنة'],['Digit9','emp','الموظفين']];
+function kbHelp(){
+  modal('اختصارات الكيبورد',`
+  <div style="display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:13.5px;align-items:center">
+    <b style="grid-column:1/-1;margin-top:2px">التنقّل بين الصفحات</b>
+    ${KB_NAV.filter(n=>canSee(n[1])).map(n=>`<kbd class="kbd">Alt + ${n[0].slice(-1)}</kbd><span>${n[2]}</span>`).join('')}
+    <kbd class="kbd">/</kbd><span>البحث في الصفحة الحالية</span>
+    <kbd class="kbd">Esc</kbd><span>إغلاق النافذة / التقرير</span>
+    <kbd class="kbd">?</kbd><span>الاختصارات دي</span>
+    <b style="grid-column:1/-1;margin-top:10px">أمر / فاتورة الشراء</b>
+    <kbd class="kbd">Enter</kbd><span>الخانة اللي بعدها بترتيب الإدخال: كمية ← خصم٪ ← سعر الشرا ← الصلاحية ← الصنف اللي بعده</span>
+    <kbd class="kbd">Shift + Enter</kbd><span>الخانة اللي قبلها</span>
+    <kbd class="kbd">↑ ↓</kbd><span>نفس الخانة في الصنف اللي فوق / تحت</span>
+    <kbd class="kbd">Ctrl + S</kbd><span>حفظ كأمر شراء (مسودة)</span>
+    <kbd class="kbd">Ctrl + Enter</kbd><span>تحويل لفاتورة شراء على Genius</span>
+    <kbd class="kbd">Ctrl + Delete</kbd><span>حذف الصنف الحالي</span>
+    <kbd class="kbd">F2</kbd><span>خانة المورد</span>
+    <b style="grid-column:1/-1;margin-top:10px">الصلاحية</b>
+    <span style="grid-column:1/-1;color:var(--muted)">اكتبها أرقام: <b dir="ltr">1026</b> أو <b dir="ltr">10/26</b> أو <b dir="ltr">10/2026</b> (شهر/سنة) — أو <b dir="ltr">15/10/2026</b> لو باليوم.</span>
+  </div>`,'',null);
+}
+function kbTyping(t){return t&&(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));}
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){const ov=document.getElementById('repOv');if(ov){ov.remove();return;}if($('#modal-root').innerHTML){closeModal();return;}return;}
+  if(e.altKey&&!e.ctrlKey&&!e.metaKey){const n=KB_NAV.find(x=>x[0]===e.code);
+    if(n&&typeof ME!=='undefined'&&ME&&canSee(n[1])){e.preventDefault();closeModal();const ov=document.getElementById('repOv');if(ov)ov.remove();if(n[1]==='purch')purchTab='suggest';go(n[1]);return;}}
+  if(kbTyping(e.target)||e.ctrlKey||e.metaKey||e.altKey)return;
+  if(e.key==='/'||(e.code==='Slash'&&!e.shiftKey)){const s=document.querySelector('#view .search input, #view input[type=search]');if(s){e.preventDefault();poFocus(s);}return;}
+  if(e.key==='?'||e.key==='؟'||(e.code==='Slash'&&e.shiftKey)){e.preventDefault();kbHelp();return;}
+});
+
 function poSubmit(status){
   const vname=fval('po_vend').trim();
   if(!vname)return toast('اكتب اسم المورد','err');
   const vv=arr('vendors').find(x=>arNormJs(x.name)===arNormJs(vname))||arr('vendors').find(x=>arNormJs(x.name).includes(arNormJs(vname)));
   if(!vv)return toast('المورد مش موجود في القائمة','err');
   poReadLines();
+  const bad=poCart.findIndex(l=>l._expBad);
+  if(bad>=0){toast('تاريخ الصلاحية مش مفهوم في «'+poCart[bad].name+'» — اكتبه زي 10/2026','err');poFocus(poEl('poe',bad));return;}
   const payload={vendor_id:itmNum(vv.id),vendor_name:vv.name,vendor_code:vv.code||'',lines:poCart,notes:fval('po_notes'),status};
   if(poEdit){payload.id=poEdit.id;if(poEdit.no)payload.no=poEdit.no;}
   MZ.post('/api/po',payload).then(()=>{
