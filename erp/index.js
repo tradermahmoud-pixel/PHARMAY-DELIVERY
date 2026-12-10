@@ -1532,7 +1532,7 @@ app.get('/api/employee-report', auth, async (req, res) => {
       employee: { id: emp.id, name: emp.name || '', code: emp.code || '', phone: emp.phone || '', active: emp.active !== false },
       period: { from: from || '', to: to || '' },
       attendance_totals: { days: days.size, hours: Math.round(hours * 10) / 10, avg: days.size ? Math.round(hours / days.size * 10) / 10 : 0, open_sessions: open, records: attendance.length, first: attendance.length ? attendance[attendance.length - 1].day : '', last: attendance.length ? attendance[0].day : '' },
-      recent_attendance: attendance.slice(0, 60).map(a => ({ day: a.day, arrive: a.arrive, leave: a.leave, hours: (a.arrive_ts && a.leave_ts) ? Math.round((a.leave_ts - a.arrive_ts) / 3600000 * 10) / 10 : null })),
+      recent_attendance: attendance.slice(0, 1000).map(a => ({ day: a.day, arrive: a.arrive, leave: a.leave, hours: (a.arrive_ts && a.leave_ts) ? Math.round((a.leave_ts - a.arrive_ts) / 3600000 * 10) / 10 : null })),
       withdrawals_totals: { count: withdrawals.length, total: Math.round(wdTotal * 100) / 100 },
       recent_withdrawals: withdrawals.slice(0, 50).map(w => ({ no: w.no, date: w.date, value: +w.value || 0, notes: w.notes || '' })),
       salaries_totals: { count: salaries.length, total: Math.round(salTotal * 100) / 100 },

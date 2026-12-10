@@ -2076,17 +2076,18 @@ function custSecBills(j){const rs=j.recent_sales||[];
   return `<h3>الفواتير (${num(rs.length)})</h3><table><thead><tr><th>رقم</th><th>التاريخ</th><th>الدفع</th><th class="num">أصناف</th><th class="num">الإجمالي</th></tr></thead>
    <tbody>${rs.map(s=>`<tr><td class="num">${esc(s.no||'')}</td><td class="num">${esc(s.date||'')}</td><td>${s.pay==='cash'?'نقدي':esc(s.pay||'—')}</td><td class="num">${num(s.items)}</td><td class="num">${moneyp(s.total)}</td></tr>`).join('')}</tbody></table>`;}
 
-function empKpis(j){const at=j.attendance_totals,wt=j.withdrawals_totals,st=j.salaries_totals,sh=j.shifts_totals;
-  return `<div class="rep-kpis">
-    ${repKpi('أيام الحضور', num(at.days))}
+/* المؤشرات بتتبع البند المختار: «الحضور فقط» = مؤشرات الحضور بس (من غير أي أرقام فلوس) */
+function empKpis(j,tab){const at=j.attendance_totals,wt=j.withdrawals_totals,st=j.salaries_totals,sh=j.shifts_totals;
+  const A=`${repKpi('أيام الحضور', num(at.days))}
     ${repKpi('إجمالي الساعات', num(at.hours)+' <small>س</small>', 'good')}
     ${repKpi('متوسط/يوم', num(at.avg)+' <small>س</small>')}
-    ${repKpi('جلسات مفتوحة', num(at.open_sessions), at.open_sessions?'warn':'')}
-    ${repKpi('إجمالي المسحوبات', money(wt.total)+` <small>(${num(wt.count)})</small>`, 'bad')}
-    ${repKpi('إجمالي المرتبات', money(st.total)+` <small>(${num(st.count)})</small>`)}
-    ${repKpi('ورديات أدارها', num(sh.count))}
-    ${repKpi('مبيعات وردياته', money(sh.sales), 'good')}
-  </div>`;}
+    ${repKpi('جلسات مفتوحة', num(at.open_sessions), at.open_sessions?'warn':'')}`;
+  const C=`${repKpi('إجمالي المسحوبات', money(wt.total)+` <small>(${num(wt.count)})</small>`, 'bad')}
+    ${repKpi('إجمالي المرتبات', money(st.total)+` <small>(${num(st.count)})</small>`)}`;
+  const S=`${repKpi('ورديات أدارها', num(sh.count))}
+    ${repKpi('مبيعات وردياته', money(sh.sales), 'good')}`;
+  const m={att:A,cash:C,shifts:S};
+  return `<div class="rep-kpis">${m[tab]||A+C+S}</div>`;}
 function empSecAtt(j){const ra=j.recent_attendance||[],at=j.attendance_totals;
   if(!ra.length)return '<h3>الحضور والانصراف</h3><p class="rep-empty">مفيش سجلات حضور في الفترة.</p>';
   return `<h3>الحضور والانصراف (${num(at.records)} سجل · ${num(at.days)} يوم · ${num(at.hours)} ساعة)</h3>
@@ -2109,29 +2110,28 @@ function empSecShifts(j){const rsh=j.recent_shifts||[],sh=j.shifts_totals;
 function custSecAll(j){return custSecFin(j)+custSecItems(j)+custSecBills(j);}
 function empSecAll(j){return empSecAtt(j)+empSecCash(j)+empSecShifts(j);}
 const CUST_TABS=[['all','الكل',custSecAll],['fin','الحركات المالية',custSecFin],['items','الأصناف',custSecItems],['bills','الفواتير',custSecBills]];
-const EMP_TABS=[['all','الكل',empSecAll],['att','الحضور',empSecAtt],['cash','المسحوبات والمرتبات',empSecCash],['shifts','الورديات',empSecShifts]];
+const EMP_TABS=[['all','الكل',empSecAll],['att','الحضور فقط',empSecAtt],['cash','المسحوبات والمرتبات',empSecCash],['shifts','الورديات',empSecShifts]];
+const EMP_TITLES={all:'تقرير موظف',att:'تقرير حضور وانصراف',cash:'تقرير مسحوبات ومرتبات',shifts:'تقرير ورديات'};
+/* نفس المحتوى للعرض والطباعة: البند المختار بس (أو الكل) */
+function repDocHtml(){
+  const s=repState,j=s.data;if(!j)return '';
+  const tabs=s.kind==='cust'?CUST_TABS:EMP_TABS;
+  const t=tabs.find(x=>x[0]===s.tab)||tabs[0];
+  const head=s.kind==='cust'
+    ? repHead('تقرير عميل', j.customer.name, `الهاتف: ${esc(j.customer.phone||'—')}${j.customer.note?' · ملاحظة: '+esc(j.customer.note):''}`)
+    : repHead(EMP_TITLES[t[0]]||EMP_TITLES.all, j.employee.name, `الكود: ${esc(j.employee.code||'—')} · الهاتف: ${esc(j.employee.phone||'—')} · ${j.employee.active?'نشط':'غير نشط'}`);
+  const kpis=s.kind==='cust'?custKpis(j):empKpis(j,t[0]);
+  return head+kpis+`<div class="rep-sec">${t[2](j)}</div>`;
+}
 function repRenderBody(){
   const s=repState,j=s.data,d=document.getElementById('repDoc');if(!d)return;
   if(s.loading||!j){d.innerHTML=`<div class="empty">${icon('report',44)}<div>${s.loading?'بحمّل…':'لا بيانات'}</div></div>`;return;}
   const tabs=s.kind==='cust'?CUST_TABS:EMP_TABS;
   const tb=document.getElementById('repTabs');
   if(tb)tb.innerHTML=`<div class="seg">${tabs.map(t=>`<button class="${s.tab===t[0]?'on':''}" onclick="repSetTab('${t[0]}')">${t[1]}</button>`).join('')}</div>`;
-  const head=s.kind==='cust'
-    ? repHead('تقرير عميل', j.customer.name, `الهاتف: ${esc(j.customer.phone||'—')}${j.customer.note?' · ملاحظة: '+esc(j.customer.note):''}`)
-    : repHead('تقرير موظف', j.employee.name, `الكود: ${esc(j.employee.code||'—')} · الهاتف: ${esc(j.employee.phone||'—')} · ${j.employee.active?'نشط':'غير نشط'}`);
-  const kpis=s.kind==='cust'?custKpis(j):empKpis(j);
-  const sec=(tabs.find(t=>t[0]===s.tab)||tabs[0])[2](j);
-  d.innerHTML=head+kpis+`<div class="rep-sec">${sec}</div>`;
+  d.innerHTML=repDocHtml();
 }
-function repFullHtml(){
-  const s=repState,j=s.data;if(!j)return '';
-  const head=s.kind==='cust'
-    ? repHead('تقرير عميل', j.customer.name, `الهاتف: ${esc(j.customer.phone||'—')}${j.customer.note?' · ملاحظة: '+esc(j.customer.note):''}`)
-    : repHead('تقرير موظف', j.employee.name, `الكود: ${esc(j.employee.code||'—')} · الهاتف: ${esc(j.employee.phone||'—')} · ${j.employee.active?'نشط':'غير نشط'}`);
-  const kpis=s.kind==='cust'?custKpis(j):empKpis(j);
-  const tabs=s.kind==='cust'?CUST_TABS:EMP_TABS;
-  return head+kpis+tabs.map(t=>`<div class="rep-sec">${t[2](j)}</div>`).join('');
-}
+function repFullHtml(){return repDocHtml();}
 const REP_PRINT_CSS=`*{font-family:"Segoe UI",Tahoma,Arial,sans-serif;box-sizing:border-box}body{margin:22px;color:#111;font-size:13px}
     .rep-head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #0B8C6B;padding-bottom:12px;margin-bottom:14px}
     h1{font-size:22px;margin:0}h2{font-size:18px;margin:6px 0 2px}h3{font-size:14px;color:#0B8C6B;border-bottom:1px solid #ddd;padding-bottom:5px;margin:18px 0 8px}
@@ -2149,7 +2149,7 @@ function repPrintDoc(inner){
 function repPrint(){if(!repState.data)return toast('التقرير لسه بيحمّل','err');repPrintDoc(repFullHtml());}
 
 /* ===================== مركز التقارير (ملخّصات) ===================== */
-let rcState={tab:'emp',from:'',to:'',data:null,loading:false};
+let rcState={tab:'emp',from:'',to:'',data:null,loading:false,empView:'all'};
 const RC_TABS=[['emp','الموظفين','id'],['cust','العملاء','users'],['vend','الموردين','truck'],['exp','المصروفات','wallet'],['treasury','الخزينة','cash']];
 const RC_EP={emp:'/api/rep/employees',cust:'/api/rep/customers',vend:'/api/rep/vendors',exp:'/api/rep/expenses',treasury:'/api/rep/treasury'};
 const RC_TITLE={emp:'تقرير الموظفين',cust:'تقرير العملاء',vend:'تقرير الموردين',exp:'تقرير المصروفات والصرف',treasury:'تقرير الخزينة'};
@@ -2169,9 +2169,18 @@ function vReports(v){
     <input type="date" id="rcTo" value="${esc(rcState.to)}" onchange="rcState.to=this.value;rcRenderPresets()" style="width:auto">
     <button class="btn sm" onclick="rcFetch()">${icon('search')} عرض</button>
   </div>
+  <div id="rcSub"></div>
   <div class="card"><div id="rcBody" class="rep-doc"><div class="empty">${icon('report',44)}<div>بحمّل…</div></div></div></div>`;
-  rcRenderPresets();rcFetch();
+  rcRenderPresets();rcRenderSub();rcFetch();
 }
+/* اختيار العرض في تقرير الموظفين: الكل أو الحضور فقط (من غير مسحوبات/مرتبات/ورديات) */
+function rcRenderSub(){const el=document.getElementById('rcSub');if(!el)return;
+  if(rcState.tab!=='emp'){el.innerHTML='';return;}
+  el.innerHTML=`<div class="sbar" style="border:0;padding:0;margin-bottom:12px"><div class="seg" style="max-width:360px">
+    <button class="${rcState.empView==='all'?'on':''}" onclick="rcSetEmpView('all')">الكل</button>
+    <button class="${rcState.empView==='att'?'on':''}" onclick="rcSetEmpView('att')">${icon('id')} الحضور فقط</button>
+  </div></div>`;}
+function rcSetEmpView(v){rcState.empView=v;rcRenderSub();rcRenderBody();}
 function rcRenderPresets(){const el=document.getElementById('rcPresets');if(!el)return;
   el.innerHTML=REP_PRESETS.map(p=>{const isAll=p[1]==='';const f=isAll?'':repDay(p[1]),t=isAll?'':repDay(p[2]);const on=(rcState.from===f&&rcState.to===t);return `<button class="${on?'on':''}" onclick="rcSetPeriod('${f}','${t}')">${p[0]}</button>`;}).join('');}
 function rcSetPeriod(f,t){rcState.from=f;rcState.to=t;const a=document.getElementById('rcFrom'),b=document.getElementById('rcTo');if(a)a.value=f;if(b)b.value=t;rcFetch();}
@@ -2183,10 +2192,23 @@ function rcFetch(){
   fetch(u,{credentials:'same-origin'}).then(r=>r.ok?r.json():Promise.reject()).then(j=>{s.data=j;s.loading=false;rcRenderBody();})
     .catch(()=>{s.loading=false;const d=document.getElementById('rcBody');if(d)d.innerHTML='<div class="empty">تعذّر تحميل التقرير</div>';});
 }
-function rcHead(){return `<div class="rep-head"><div><h1>${RC_TITLE[rcState.tab]}</h1><div class="rep-sub">صيدلية الجزار · ${repNowStr()} · فترة: ${esc(rcPeriodLabel())}</div></div><div class="rep-logo">الجزار</div></div>`;}
+function rcHead(){return `<div class="rep-head"><div><h1>${rcState.tab==='emp'&&rcState.empView==='att'?'تقرير حضور الموظفين':RC_TITLE[rcState.tab]}</h1><div class="rep-sub">صيدلية الجزار · ${repNowStr()} · فترة: ${esc(rcPeriodLabel())}</div></div><div class="rep-logo">الجزار</div></div>`;}
 function rcTbl(head,rows,empty){return rows.length?`<table><thead><tr>${head}</tr></thead><tbody>${rows.join('')}</tbody></table>`:`<p class="rep-empty">${empty||'لا بيانات في الفترة.'}</p>`;}
 function rcBodyHtml(){
   const s=rcState,j=s.data;if(!j)return '';
+  const rp=s.from&&s.to?`,{from:'${s.from}',to:'${s.to}',`:',{';
+  if(s.tab==='emp'&&s.empView==='att'){
+    const rows=j.rows.filter(r=>r.days>0||r.active).slice().sort((a,b)=>b.hours-a.hours||b.days-a.days);
+    const tH=rows.reduce((x,r)=>x+(+r.hours||0),0), tD=rows.reduce((x,r)=>x+(+r.days||0),0), present=rows.filter(r=>r.days>0).length;
+    return rcHead()+`<div class="rep-kpis">
+      ${repKpi('موظفين حضروا', num(present)+` <small>من ${num(rows.length)}</small>`)}
+      ${repKpi('إجمالي أيام الحضور', num(tD))}
+      ${repKpi('إجمالي الساعات', num(Math.round(tH*10)/10)+' <small>س</small>','good')}
+      ${repKpi('متوسط ساعات اليوم', num(tD?Math.round(tH/tD*10)/10:0)+' <small>س</small>')}
+    </div><h3>حضور الموظفين</h3>`+
+    rcTbl('<th>الموظف</th><th>كود</th><th class="num">أيام الحضور</th><th class="num">ساعات</th><th class="num">متوسط/يوم</th>',
+      rows.map(r=>`<tr><td style="font-weight:600;cursor:pointer;color:var(--brand)" onclick="empReport('${r.id}'${rp}tab:'att'})">${esc(r.name)}</td><td class="num">${esc(r.code||'—')}</td><td class="num">${r.days?num(r.days):'—'}</td><td class="num">${r.hours?num(r.hours):'—'}</td><td class="num">${r.days?num(Math.round(r.hours/r.days*10)/10):'—'}</td></tr>`),'مفيش حضور في الفترة.');
+  }
   if(s.tab==='emp'){const t=j.totals;
     return rcHead()+`<div class="rep-kpis">
       ${repKpi('عدد الموظفين', num(j.count))}
