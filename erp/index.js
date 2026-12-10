@@ -640,7 +640,8 @@ app.get('/api/items', auth, async (req, res) => {
 app.get('/api/purchase-suggest', auth, async (req, res) => {
   try {
     const cover = Math.min(120, Math.max(1, parseInt(req.query.cover, 10) || 14)); // أيام التغطية المستهدفة
-    const lim = Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 300));
+    // من غير سقف ٣٠٠: بيرجّع كل النواقص (لحد ١٠٠٠٠) — العرض والتقسيم في الواجهة
+    const lim = Math.min(10000, Math.max(1, parseInt(req.query.limit, 10) || 10000));
     const toks = String(req.query.q || '').trim().split(/\s+/).filter(Boolean).slice(0, 6).map(arNorm).filter(Boolean);
     const SA = SCOLS ? 'i.sall' : AR_NORM_SQL.replace(/data->>/g, "i.data->>");
     const P = [cover]; const p = v => { P.push(v); return '$' + P.length; };
@@ -660,9 +661,25 @@ app.get('/api/purchase-suggest', auth, async (req, res) => {
     const vitalE = `(v.id IS NOT NULL OR ${q90E} >= ${thr})`;
     if (vitalOnly) where += ` AND ${vitalE}`;
     P.push(lim);
-    const sql = `SELECT i.data->>'name' AS name, i.data->>'name_ar' AS name_ar, i.data->>'barcode' AS barcode,
+    const LINES = d => `jsonb_array_elements(CASE WHEN jsonb_typeof(${d}.data->'lines')='array' THEN ${d}.data->'lines' ELSE '[]'::jsonb END)`;
+    const sql = `WITH
+      -- بيع آخر ٧ أيام (بتوقيت القاهرة) من فواتير البيع المتزامنة
+      w AS (SELECT x->>'item' AS item, SUM(COALESCE(NULLIF(x->>'qty','')::numeric,0)) AS q7
+            FROM docs d, ${LINES('d')} x
+            WHERE d.col='sales' AND NOT d.deleted
+              AND (d.data->>'date') >= to_char((now() AT TIME ZONE 'Africa/Cairo') - interval '6 days','YYYY-MM-DD')
+            GROUP BY 1),
+      -- آخر شراء لكل صنف (بالاسم زي كارت الصنف): المورد + التكلفة + التاريخ
+      lp AS (SELECT DISTINCT ON (x->>'name') x->>'name' AS name, d.data->>'vendor' AS vendor,
+                    NULLIF(x->>'cost','')::numeric AS cost, d.data->>'date' AS pdate
+             FROM docs d, ${LINES('d')} x
+             WHERE d.col='gpur' AND NOT d.deleted
+             ORDER BY x->>'name', COALESCE(NULLIF(d.data->>'ts','')::bigint,0) DESC)
+      SELECT i.data->>'name' AS name, i.data->>'name_ar' AS name_ar, i.data->>'barcode' AS barcode,
         i.id, ${stockE} AS stock,
         COALESCE(NULLIF(s.data->>'q30','')::numeric,0) AS q30,
+        COALESCE(w.q7,0) AS q7,
+        lp.cost AS last_cost, lp.vendor AS last_vendor, lp.pdate AS last_pur,
         ${q90E} AS q90,
         s.data->>'last_sold' AS last_sold,
         ROUND(${avgE},2) AS avg_daily,
@@ -675,6 +692,8 @@ app.get('/api/purchase-suggest', auth, async (req, res) => {
         COALESCE(NULLIF(i.data->>'min','')::numeric,0) AS min
       FROM docs i LEFT JOIN docs s ON s.col='istats' AND s.id=i.id
         LEFT JOIN docs v ON v.col='vital' AND v.id=i.id AND NOT v.deleted
+        LEFT JOIN w ON w.item = i.id
+        LEFT JOIN lp ON lp.name = i.data->>'name'
       WHERE ${where}
       ORDER BY ${vitalE} DESC, CASE WHEN ${avgE}>0 THEN ${stockE}/${avgE} ELSE 999999 END ASC, q90 DESC
       LIMIT $${P.length}`;

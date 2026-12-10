@@ -1020,6 +1020,7 @@ function copyFin(){
 }
 
 let purchTab='suggest', purchCover=14, purchQ='', purchAll=false, purchVital=false, purchUrg='all', purchSort='urgent', purchData=null, purchReq=0;
+let purchSel=new Set(), purchVend='', purchShow=200, purchView=null;  // تحديد الأصناف + فلتر المورد + عدد المعروض
 let poCart=[];  // [{itm,name,qty,price}]
 function vPurch(v){
   v.innerHTML=`
@@ -1275,16 +1276,94 @@ function copyConsume(){
   (navigator.clipboard?navigator.clipboard.writeText(txt):Promise.reject()).then(()=>toast('اتنسخ التقرير ✓','ok')).catch(()=>prompt('انسخ التقرير:',txt));
 }
 function loadPurchSuggest(){
-  const my=++purchReq;
+  const my=++purchReq;purchShow=200;
   const u=(window.__BASE__||'')+'/api/purchase-suggest?cover='+purchCover+'&all='+(purchAll?'1':'0')+'&vital='+(purchVital?'1':'0')+'&q='+encodeURIComponent(purchQ.trim());
-  fetch(u,{credentials:'same-origin'}).then(r=>r.ok?r.json():[]).then(j=>{if(my!==purchReq)return;purchData=Array.isArray(j)?j:[];if(route==='purch'&&purchTab==='suggest')renderPurchSuggest();})
+  fetch(u,{credentials:'same-origin'}).then(r=>r.ok?r.json():[]).then(j=>{if(my!==purchReq)return;purchData=Array.isArray(j)?j:[];
+      const ids=new Set(purchData.map(r=>r.id));[...purchSel].forEach(id=>{if(!ids.has(id))purchSel.delete(id);}); // التحديد يفضل للي لسه في القائمة
+      if(route==='purch'&&purchTab==='suggest')renderPurchSuggest();})
     .catch(()=>{if(my===purchReq){purchData=[];renderPurchSuggest();}});
 }
 function itmNum(id){return parseInt(String(id).replace(/^gen_/,''),10);}
 function inCart(itm){return poCart.some(l=>l.itm===itm);}
+function psCost(r){return +r.last_cost||+r.avg_cost||0;}           // آخر تكلفة، ولو مفيش شراء متزامن: متوسط التكلفة
+function psLine(r){return {itm:itmNum(r.id),name:r.name||'',qty:Math.max(1,+r.suggest||1),price:psCost(r),disc:0,exp:null};}
 function cartAdd(itm,name,qty,price){ if(inCart(itm)){toast('الصنف مضاف بالفعل','err');return;} poCart.push({itm,name,qty:+qty||1,price:+price||0,disc:0,exp:null}); toast('اتضاف لأمر الشراء ✓','ok'); vPurch($('#view')); }
 function toggleVital(id,on){
   MZ.post('/api/vital',{id,vital:on}).then(()=>{loadPurchSuggest();toast(on?'اتعلّم حيوي ⭐':'اتشال من الحيوي','ok');}).catch(()=>toast('تعذّر','err'));
+}
+const PS_SORTS=[['urgent','الأقرب نفادًا'],['q30','الأكثر بيعًا (شهر)'],['q7','الأكثر بيعًا (أسبوع)'],['suggest','المقترح الأكبر'],['vendor','المورد'],['last_sold','آخر بيع (الأحدث)'],['name','الاسم']];
+/* القائمة بعد الفلاتر والترتيب (كل النواقص، مش أول ٣٠٠) */
+function psView(){
+  let view=(purchData||[]).slice();
+  if(purchUrg==='crit')view=view.filter(r=>r.days_cover!=null&&+r.days_cover<=7);
+  else if(purchUrg==='soon')view=view.filter(r=>r.days_cover!=null&&+r.days_cover<=21);
+  else if(purchUrg==='out')view=view.filter(r=>+r.stock<=0);
+  if(purchVend==='__none')view=view.filter(r=>!r.last_vendor);
+  else if(purchVend)view=view.filter(r=>r.last_vendor===purchVend);
+  const dc=r=>r.days_cover==null?1e9:+r.days_cover;
+  const S={urgent:(a,b)=>dc(a)-dc(b), q30:(a,b)=>(+b.q30||0)-(+a.q30||0), q7:(a,b)=>(+b.q7||0)-(+a.q7||0), suggest:(a,b)=>(+b.suggest||0)-(+a.suggest||0),
+    vendor:(a,b)=>(a.last_vendor?0:1)-(b.last_vendor?0:1)||String(a.last_vendor||'').localeCompare(String(b.last_vendor||''),'ar')||dc(a)-dc(b),
+    last_sold:(a,b)=>String(b.last_sold||'').localeCompare(String(a.last_sold||'')), name:(a,b)=>String(a.name||'').localeCompare(String(b.name||''),'ar')};
+  view.sort(S[purchSort]||S.urgent);
+  return view;
+}
+function psSelRows(){return (purchData||[]).filter(r=>purchSel.has(r.id));}
+function psSelBarHtml(){
+  const sel=psSelRows();if(!sel.length)return '';
+  const cost=sel.reduce((s,r)=>s+psCost(r)*(+r.suggest||1),0);
+  const vends=new Set(sel.filter(r=>r.last_vendor).map(r=>r.last_vendor));const noV=sel.filter(r=>!r.last_vendor).length;
+  return `<div class="card" style="margin-bottom:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-color:var(--brand)">
+    <b>${icon('chk')} محدد ${num(sel.length)} صنف</b><span style="color:var(--muted);font-size:12.5px">تكلفة تقديرية ${moneyp(Math.round(cost))}</span>
+    <div class="sp" style="flex:1"></div>
+    <button class="btn pri sm" onclick="psToPO()">${icon('cart')} أمر / فاتورة شراء بالمختار</button>
+    ${vends.size>1||(vends.size===1&&noV)?`<button class="btn sm" onclick="psSplitByVendor()">${icon('truck')} أوامر شراء حسب المورد (${num(vends.size)})</button>`:''}
+    <button class="btn sm" onclick="purchSel.clear();renderPurchSuggest()">إلغاء التحديد</button>
+  </div>`;}
+function psSelUpdate(){
+  const el=$('#psSelBar');if(el)el.innerHTML=psSelBarHtml();
+  const view=purchView||[];const all=$('#psAll');
+  if(all){const n=view.filter(r=>purchSel.has(r.id)).length;all.checked=!!view.length&&n===view.length;all.indeterminate=n>0&&n<view.length;}
+  const k=$('#psSelKpi');if(k)k.textContent=num(purchSel.size);
+}
+function psToggle(id,on){if(on)purchSel.add(id);else purchSel.delete(id);psSelUpdate();}
+function psToggleAll(on){(purchView||[]).forEach(r=>{if(on)purchSel.add(r.id);else purchSel.delete(r.id);});renderPurchSuggest();}
+function psVendorObj(name){if(!name)return null;const n=arNormJs(name);const vs=arr('vendors');return vs.find(x=>arNormJs(x.name)===n)||vs.find(x=>arNormJs(x.name).includes(n))||null;}
+/* المختار ← شاشة المراجعة (منها: حفظ كأمر شراء مسودة، أو تحويل لفاتورة شراء على Genius) */
+function psToPO(){
+  const sel=psSelRows();if(!sel.length)return toast('اختار أصناف الأول','err');
+  let added=0;sel.forEach(r=>{const l=psLine(r);if(!inCart(l.itm)){poCart.push(l);added++;}});
+  const vends=[...new Set(sel.map(r=>r.last_vendor).filter(Boolean))];
+  const vv=vends.length===1?psVendorObj(vends[0]):null;
+  purchSel.clear();
+  if(!added&&!poCart.length)return;
+  poReview(true);
+  if(vv)setTimeout(()=>{const el=document.getElementById('po_vend');if(el&&!el.value)el.value=vv.name;},60);
+}
+/* تقسيم المختار: أمر شراء (مسودة) لكل مورد حسب آخر شراء — واللي ملوش مورد يروح لأمر الشراء الحالي تختار له مورد */
+function psSplitByVendor(){
+  const sel=psSelRows();if(!sel.length)return;
+  const groups={};const manual=[];
+  sel.forEach(r=>{const v=psVendorObj(r.last_vendor);if(v){(groups[v.id]=groups[v.id]||{v,rows:[]}).rows.push(r);}else manual.push(r);});
+  const G=Object.values(groups).sort((a,b)=>b.rows.length-a.rows.length);
+  if(!G.length)return toast('الأصناف المختارة ملهاش مورد معروف — استخدم «أمر / فاتورة شراء بالمختار»','err');
+  modal('أوامر شراء حسب المورد',`
+    <p style="color:var(--muted);font-size:12.5px;margin:0 0 10px">هيتعمل أمر شراء <b>مسودة</b> لكل مورد (حسب آخر فاتورة شرا للصنف) بالكمية المقترحة وآخر تكلفة. تقدر تراجع كل أمر وتعدّله وتحوّله لفاتورة على Genius من «أوامر الشراء».</p>
+    <div class="tbl-wrap" style="max-height:44vh;overflow:auto"><table class="tbl"><thead><tr><th>المورد</th><th class="num">أصناف</th><th class="num">تكلفة تقديرية</th></tr></thead><tbody>
+    ${G.map(g=>`<tr><td style="font-weight:600">${esc(g.v.name)}</td><td class="num">${num(g.rows.length)}</td><td class="num">${moneyp(Math.round(g.rows.reduce((s,r)=>s+psCost(r)*(+r.suggest||1),0)))}</td></tr>`).join('')}
+    ${manual.length?`<tr><td style="color:var(--muted)">من غير مورد معروف ← هيتضافوا لأمر الشراء الحالي</td><td class="num">${num(manual.length)}</td><td></td></tr>`:''}
+    </tbody></table></div>`,`إنشاء ${num(G.length)} أمر شراء`,()=>psSplitRun(G,manual),'lg');
+}
+function psSplitRun(G,manual){
+  closeModal();toast('بعمل أوامر الشراء…','ok');
+  let ok=0,fail=0;
+  const one=g=>MZ.post('/api/po',{vendor_id:itmNum(g.v.id),vendor_name:g.v.name,vendor_code:g.v.code||'',lines:g.rows.map(psLine),notes:'من النواقص',status:'draft'})
+    .then(()=>{ok++;g.rows.forEach(r=>purchSel.delete(r.id));}).catch(()=>{fail++;});
+  G.reduce((p,g)=>p.then(()=>one(g)),Promise.resolve()).then(()=>{
+    manual.forEach(r=>{const l=psLine(r);if(!inCart(l.itm))poCart.push(l);purchSel.delete(r.id);});
+    poData=null;
+    toast(`اتعمل ${num(ok)} أمر شراء (مسودة)${fail?` · ${num(fail)} فشل`:''}${manual.length?` · ${num(manual.length)} صنف في أمر الشراء الحالي محتاج مورد`:''}`,fail?'err':'ok');
+    vPurch($('#view'));
+  });
 }
 function renderPurchSuggest(){
   const b=$('#purchBody');if(!b)return;
@@ -1293,70 +1372,79 @@ function renderPurchSuggest(){
   const cartBar=poCart.length?`<div class="card" style="margin-bottom:10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--surface2)">
     <b>${icon('cart')} أمر الشراء: ${num(poCart.length)} صنف</b>
     <div class="sp" style="flex:1"></div>
-    <button class="btn pri sm" onclick="poReview(true)">مراجعة وإرسال لـ Genius</button>
+    <button class="btn pri sm" onclick="poReview(true)">مراجعة: أمر شراء أو فاتورة على Genius</button>
     <button class="btn sm" onclick="poCart=[];vPurch($('#view'))">تفريغ</button>
   </div>`:'';
-  const head=cartBar+`
+  const vc={};(rows||[]).forEach(r=>{if(r.last_vendor)vc[r.last_vendor]=(vc[r.last_vendor]||0)+1;});
+  const vlist=Object.keys(vc).sort((a,b)=>vc[b]-vc[a]);
+  const noV=(rows||[]).filter(r=>!r.last_vendor).length;
+  const head=cartBar+`<div id="psSelBar">${psSelBarHtml()}</div>
   <div class="sbar" style="flex-wrap:wrap;gap:8px">
-    <div class="search" style="min-width:180px">${icon('search')}<input id="pq" placeholder="بحث في الأصناف…" value="${esc(purchQ)}"></div>
+    <div class="search" style="min-width:180px;flex:1">${icon('search')}<input id="pq" placeholder="بحث في الأصناف…" value="${esc(purchQ)}"></div>
     <div class="seg" title="فترة التغطية المستهدفة">${COV.map(c=>`<button class="${purchCover===c[0]?'on':''}" onclick="purchCover=${c[0]};loadPurchSuggest()">${c[1]}</button>`).join('')}</div>
     <div class="seg" title="درجة الإلحاح">
-      <button class="${purchUrg==='all'?'on':''}" onclick="purchUrg='all';renderPurchSuggest()">الكل</button>
-      <button class="${purchUrg==='crit'?'on':''}" onclick="purchUrg='crit';renderPurchSuggest()">حرج ≤٧ي</button>
-      <button class="${purchUrg==='soon'?'on':''}" onclick="purchUrg='soon';renderPurchSuggest()">قريب ≤٢١ي</button>
-      <button class="${purchUrg==='out'?'on':''}" onclick="purchUrg='out';renderPurchSuggest()">خلص</button>
+      <button class="${purchUrg==='all'?'on':''}" onclick="purchUrg='all';purchShow=200;renderPurchSuggest()">الكل</button>
+      <button class="${purchUrg==='crit'?'on':''}" onclick="purchUrg='crit';purchShow=200;renderPurchSuggest()">حرج ≤٧ي</button>
+      <button class="${purchUrg==='soon'?'on':''}" onclick="purchUrg='soon';purchShow=200;renderPurchSuggest()">قريب ≤٢١ي</button>
+      <button class="${purchUrg==='out'?'on':''}" onclick="purchUrg='out';purchShow=200;renderPurchSuggest()">خلص</button>
     </div>
-    <div class="seg" title="ترتيب">
-      <button class="${purchSort==='urgent'?'on':''}" onclick="purchSort='urgent';renderPurchSuggest()">الأقرب نفادًا</button>
-      <button class="${purchSort==='q90'?'on':''}" onclick="purchSort='q90';renderPurchSuggest()">الأكثر مبيعًا</button>
-      <button class="${purchSort==='suggest'?'on':''}" onclick="purchSort='suggest';renderPurchSuggest()">الأكثر طلبًا</button>
-      <button class="${purchSort==='name'?'on':''}" onclick="purchSort='name';renderPurchSuggest()">الاسم</button>
-    </div>
-    <label class="fld" style="margin:0;flex-direction:row;align-items:center;gap:6px"><input type="checkbox" ${purchAll?'checked':''} onchange="purchAll=this.checked;loadPurchSuggest()" style="width:auto"> <span style="margin:0;font-size:13px">عرض الكل</span></label>
+  </div>
+  <div class="sbar" style="flex-wrap:wrap;gap:8px;margin-top:-6px">
+    <select title="المورد (حسب آخر شراء)" onchange="purchVend=this.value;purchShow=200;renderPurchSuggest()" style="width:auto;min-width:170px">
+      <option value="">كل الموردين</option>
+      ${noV?`<option value="__none" ${purchVend==='__none'?'selected':''}>من غير مورد معروف (${num(noV)})</option>`:''}
+      ${vlist.map(v=>`<option value="${esc(v)}" ${purchVend===v?'selected':''}>${esc(v)} (${num(vc[v])})</option>`).join('')}
+    </select>
+    <select title="الترتيب" onchange="purchSort=this.value;renderPurchSuggest()" style="width:auto;min-width:160px">${PS_SORTS.map(o=>`<option value="${o[0]}" ${purchSort===o[0]?'selected':''}>⇅ ${o[1]}</option>`).join('')}</select>
+    <label class="fld" style="margin:0;flex-direction:row;align-items:center;gap:6px"><input type="checkbox" ${purchAll?'checked':''} onchange="purchAll=this.checked;loadPurchSuggest()" style="width:auto"> <span style="margin:0;font-size:13px">عرض الكل (مش النواقص بس)</span></label>
     <label class="fld" style="margin:0;flex-direction:row;align-items:center;gap:6px"><input type="checkbox" ${purchVital?'checked':''} onchange="purchVital=this.checked;loadPurchSuggest()" style="width:auto"> <span style="margin:0;font-size:13px">⭐ الحيوية فقط</span></label>
     <div class="sp" style="flex:1"></div>
     <button class="btn sm" onclick="copyPurchOrder()">${icon('chk')} نسخ</button>
   </div>`;
-  if(rows===null){b.innerHTML=head+`<div class="empty">${icon('cart',44)}<div>بحمّل…</div></div>`;wirePQ();return;}
-  // فلترة + ترتيب في الواجهة (مرونة)
-  let view=rows.slice();
-  if(purchUrg==='crit')view=view.filter(r=>r.days_cover!=null&&+r.days_cover<=7);
-  else if(purchUrg==='soon')view=view.filter(r=>r.days_cover!=null&&+r.days_cover<=21);
-  else if(purchUrg==='out')view=view.filter(r=>+r.stock<=0);
-  const SK={urgent:r=>r.days_cover==null?1e9:+r.days_cover, q90:r=>-(+r.q90||0), suggest:r=>-(+r.suggest||0), name:r=>null};
-  if(purchSort==='name')view.sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'ar'));
-  else view.sort((a,b)=>SK[purchSort](a)-SK[purchSort](b));
+  if(rows===null){b.innerHTML=head+`<div class="empty">${icon('cart',44)}<div>بحمّل كل النواقص…</div></div>`;wirePQ();return;}
+  const view=psView();purchView=view;
+  const shown=view.slice(0,purchShow);
   const nVital=view.filter(r=>r.vital).length, nCrit=view.filter(r=>r.days_cover!=null&&+r.days_cover<=7).length, nOut=view.filter(r=>+r.stock<=0).length;
+  const estCost=view.reduce((s,r)=>s+psCost(r)*(+r.suggest||0),0);
   const kpis=`<div class="kpis" style="grid-template-columns:repeat(auto-fill,minmax(150px,1fr));margin-bottom:12px">
-    <div class="kpi accent"><div class="t">${icon('cart')} أصناف ناقصة</div><div class="v">${num(view.length)}</div></div>
+    <div class="kpi accent"><div class="t">${icon('cart')} أصناف ناقصة</div><div class="v">${num(view.length)}</div>${view.length!==rows.length?`<div class="s">من ${num(rows.length)} بالفلتر</div>`:''}</div>
     <div class="kpi"><div class="t">⭐ حيوية ناقصة</div><div class="v" style="color:var(--danger)">${num(nVital)}</div></div>
     <div class="kpi"><div class="t">🔴 حرجة ≤٧ي</div><div class="v">${num(nCrit)}</div></div>
     <div class="kpi"><div class="t">خلصت (رصيد ٠)</div><div class="v">${num(nOut)}</div></div>
+    <div class="kpi"><div class="t">${icon('cash')} تكلفة المقترح</div><div class="v">${money(Math.round(estCost))}</div><div class="s">بآخر تكلفة</div></div>
+    <div class="kpi"><div class="t">${icon('chk')} محدد</div><div class="v" id="psSelKpi">${num(purchSel.size)}</div></div>
   </div>`;
+  const nSelView=view.filter(r=>purchSel.has(r.id)).length;
   const body=kpis+`<div class="card"><div class="tbl-wrap"><table class="tbl">
-    <thead><tr><th></th><th>الصنف</th><th>المتاح</th><th>بيع ٣٠ي</th><th>بيع ٩٠ي</th><th>معدل/يوم</th><th>يكفي</th><th>سعر بيع</th><th>آخر بيع</th><th>المقترح</th><th>طلب</th></tr></thead>
-    <tbody>${view.length?view.map(r=>{const dc=r.days_cover==null?null:+r.days_cover;const urgent=dc!=null&&dc<=7;const soon=dc!=null&&dc<=21;const it=itmNum(r.id);const nm=(r.name||'').replace(/'/g,'');return `<tr${r.vital?' style="background:color-mix(in srgb,var(--danger) 5%,transparent)"':''}>
+    <thead><tr><th style="width:30px"><input type="checkbox" id="psAll" title="تحديد كل المعروض بالفلتر (${num(view.length)})" ${view.length&&nSelView===view.length?'checked':''} onchange="psToggleAll(this.checked)" style="width:17px;height:17px"></th><th></th><th>الصنف</th><th>المتاح</th><th>معدل الشهر</th><th>معدل الأسبوع</th><th>يكفي</th><th>آخر بيع</th><th>آخر تكلفة</th><th>المورد (آخر شراء)</th><th>المقترح</th><th></th></tr></thead>
+    <tbody>${shown.length?shown.map(r=>{const dc=r.days_cover==null?null:+r.days_cover;const urgent=dc!=null&&dc<=7;const soon=dc!=null&&dc<=21;const it=itmNum(r.id);const nm=(r.name||'').replace(/'/g,'');const c=psCost(r);return `<tr${r.vital?' style="background:color-mix(in srgb,var(--danger) 5%,transparent)"':''}>
+      <td><input type="checkbox" ${purchSel.has(r.id)?'checked':''} onchange="psToggle('${esc(r.id)}',this.checked)" style="width:17px;height:17px"></td>
       <td style="width:28px"><span title="حيوي" style="cursor:pointer;font-size:15px;opacity:${r.vital?1:.25}" onclick="toggleVital('${esc(r.id)}',${r.vital_src==='manual'?'false':'true'})">⭐</span></td>
-      <td style="font-weight:600;min-width:140px">${esc(r.name||'—')}${r.vital?` <span class="pill r" style="padding:1px 6px">حيوي${r.vital_src==='auto'?' (حركة)':''}</span>`:''}${r.name_ar?`<div style="font-size:11px;color:var(--muted)">${esc(r.name_ar)}</div>`:''}${r.barcode?`<div style="font-size:10px;color:var(--muted)" dir="ltr">${esc(r.barcode)}</div>`:''}</td>
+      <td style="font-weight:600;min-width:140px">${esc(r.name||'—')}${r.vital?` <span class="pill r" style="padding:1px 6px">حيوي${r.vital_src==='auto'?' (حركة)':''}</span>`:''}${r.name_ar?`<div style="font-size:11px;color:var(--muted)">${esc(r.name_ar)}</div>`:''}</td>
       <td class="num" style="${+r.stock<=0?'color:var(--danger);font-weight:700':''}">${num(r.stock)}</td>
       <td class="num">${num(r.q30)}</td>
-      <td class="num">${num(r.q90)}</td>
-      <td class="num">${num(r.avg_daily)}</td>
+      <td class="num">${+r.q7?num(r.q7):'<span style="color:var(--muted)">٠</span>'}</td>
       <td class="num">${dc==null?'—':`<span class="pill ${urgent?'r':soon?'w':'n'}">${num(dc)} يوم</span>`}</td>
-      <td class="num">${+r.sell?moneyp(r.sell):'—'}</td>
-      <td class="num" style="font-size:11px;color:var(--muted)">${esc(r.last_sold||'—')}</td>
+      <td class="num" style="font-size:11.5px;color:var(--muted)">${esc(r.last_sold||'—')}</td>
+      <td class="num">${c?`<b>${moneyp(c)}</b>${r.last_cost?'':'<div style="font-size:10.5px;color:var(--muted)">متوسط</div>'}`:'—'}${+r.sell?`<div style="font-size:10.5px;color:var(--muted)">بيع ${moneyp(r.sell)}</div>`:''}</td>
+      <td style="font-size:12.5px;min-width:110px">${r.last_vendor?`<span style="cursor:pointer" title="اعرض نواقص المورد ده بس" onclick="purchVend=this.dataset.v;purchShow=200;renderPurchSuggest()" data-v="${esc(r.last_vendor)}">${esc(r.last_vendor)}</span>${r.last_pur?`<div style="font-size:10.5px;color:var(--muted)">${esc(r.last_pur)}</div>`:''}`:'<span style="color:var(--muted)">—</span>'}</td>
       <td class="num"><b style="color:var(--brand)">${num(r.suggest)}</b></td>
-      <td class="num" style="white-space:nowrap">${inCart(it)?'<span class="pill g">مضاف</span>':`<button class="ic-btn" title="أضف لأمر الشراء" onclick="cartAdd(${it},'${esc(nm)}',${+r.suggest||1},${+r.avg_cost||0})">${icon('plus')}</button>`}</td>
-    </tr>`}).join(''):`<tr><td colspan=11><div class="empty">${icon('chk',44)}<div>${purchVital?'مفيش نواقص في الأصناف الحيوية 👍':purchUrg!=='all'?'مفيش أصناف بالفلتر ده':purchAll?'لا أصناف':'مفيش نواقص — كل الأصناف كفايتها كويسة 👍'}</div></div></td></tr>`}</tbody>
-  </table></div></div>
-  <p style="color:var(--muted);font-size:12px;margin-top:8px">المقترح = كمية تكفي الفترة حسب معدل البيع ناقص المتاح. 🔴 أقل من أسبوع · 🟡 أقل من ٣ أسابيع · ⭐ حيوي. زرار ＋ يضيف الصنف لأمر الشراء.</p>`;
-  b.innerHTML=head+body;wirePQ();
+      <td class="num" style="white-space:nowrap">${inCart(it)?'<span class="pill g">مضاف</span>':`<button class="ic-btn" title="أضف لأمر الشراء" onclick="cartAdd(${it},'${esc(nm)}',${+r.suggest||1},${c})">${icon('plus')}</button>`}</td>
+    </tr>`}).join(''):`<tr><td colspan=12><div class="empty">${icon('chk',44)}<div>${purchVital?'مفيش نواقص في الأصناف الحيوية 👍':(purchUrg!=='all'||purchVend)?'مفيش أصناف بالفلتر ده':purchAll?'لا أصناف':'مفيش نواقص — كل الأصناف كفايتها كويسة 👍'}</div></div></td></tr>`}</tbody>
+  </table></div>
+  ${view.length>shown.length?`<div style="display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap;padding:12px">
+    <span style="color:var(--muted);font-size:12.5px">معروض ${num(shown.length)} من ${num(view.length)}</span>
+    <button class="btn sm" onclick="purchShow+=300;renderPurchSuggest()">عرض ٣٠٠ كمان</button>
+    <button class="btn sm" onclick="purchShow=1e9;renderPurchSuggest()">عرض الكل (${num(view.length)})</button></div>`:''}</div>
+  <p style="color:var(--muted);font-size:12px;margin-top:8px">معدل الشهر = المباع في ٣٠ يوم · معدل الأسبوع = المباع في آخر ٧ أيام. المقترح = كمية تكفي الفترة ناقص المتاح. آخر تكلفة والمورد من آخر فاتورة شرا متزامنة للصنف (ولو مفيش: متوسط التكلفة). علّم الأصناف ☑ (أو «تحديد الكل» فوق) وبعدين «أمر / فاتورة شراء بالمختار» أو «أوامر شراء حسب المورد».</p>`;
+  b.innerHTML=head+body;wirePQ();psSelUpdate();
 }
 function wirePQ(){const q=$('#pq');if(q)q.oninput=e=>{purchQ=e.target.value;clearTimeout(rT);rT=setTimeout(loadPurchSuggest,300)};}
 function copyPurchOrder(){
-  if(!purchData||!purchData.length)return toast('مفيش حاجة','err');
-  const txt='أمر شراء — '+new Date().toLocaleDateString('ar-EG')+'\n\n'+purchData.map(r=>`${r.name} × ${num(r.suggest)}`).join('\n');
-  (navigator.clipboard?navigator.clipboard.writeText(txt):Promise.reject()).then(()=>toast('اتنسخ أمر الشراء ✓','ok')).catch(()=>{prompt('انسخ أمر الشراء:',txt)});
+  const list=purchSel.size?psSelRows():(purchView||purchData||[]);
+  if(!list.length)return toast('مفيش حاجة','err');
+  const txt='أمر شراء — '+new Date().toLocaleDateString('ar-EG')+'\n\n'+list.map(r=>`${r.name} × ${num(r.suggest)}${r.last_vendor?'  ('+r.last_vendor+')':''}`).join('\n');
+  (navigator.clipboard?navigator.clipboard.writeText(txt):Promise.reject()).then(()=>toast(`اتنسخ ${num(list.length)} صنف ✓`,'ok')).catch(()=>{prompt('انسخ أمر الشراء:',txt)});
 }
 
 /* ---------- مراجعة أمر الشراء وإرساله ---------- */
@@ -1381,7 +1469,7 @@ function poReview(fresh){
     <td style="width:80px" class="num"><span id="pon_${i}">${net?moneyp(net*(+l.qty||0)):'—'}</span></td>
     <td style="width:34px"><button class="ic-btn" title="حذف" onclick="poCart.splice(${i},1);closeModal();poReview()">${icon('trash')}</button></td>
   </tr>`}).join('');
-  modal(poEdit?('تعديل أمر الشراء #'+esc(poEdit.no||'')+' → Genius'):'أمر شراء جديد → Genius',`
+  modal(poEdit?('تعديل أمر الشراء #'+esc(poEdit.no||'')):'أمر شراء / فاتورة شراء',`
     <label class="fld"><span>المورد (بالاسم أو الكود) *</span>
       <input id="po_vend" list="po_vlist" placeholder="اكتب اسم المورد" autocomplete="off" value="${esc(poEdit?poEdit.vendor_name:'')}">
       <datalist id="po_vlist">${vopts}</datalist></label>
@@ -1391,8 +1479,8 @@ function poReview(fresh){
     <div style="text-align:left;font-weight:700;margin:6px 2px">الإجمالي: <span id="po_tot">—</span></div>
     <label class="fld"><span>ملاحظات</span><input id="po_notes" placeholder="اختياري" value="${esc(poEdit?poEdit.notes:'')}"></label>
     <p style="color:var(--muted);font-size:12px;margin:8px 0 0">«تحويل لـ Genius» بيسجّل الأمر كمعلّق — وبيتكتب فعليًا كفاتورة شراء على Genius لما تشغّل أداة الأجنت. سعر الشرا الفاضي هيتحدّد تلقائيًا من آخر سعر. الخصم٪ بيتخصم من سعر الشرا لحساب التكلفة الصافية. الصلاحية بتحدّد شريحة المخزون.</p>
-    <div style="margin-top:10px"><button class="btn" onclick="poSubmit('draft')">${icon('chk')} حفظ كمسودة</button></div>
-  `,'تحويل لـ Genius',()=>poSubmit('pending'),'lg');
+    <div style="margin-top:10px"><button class="btn" onclick="poSubmit('draft')">${icon('chk')} حفظ كأمر شراء (مسودة)</button></div>
+  `,'تحويل لفاتورة شراء على Genius',()=>poSubmit('pending'),'lg');
   setTimeout(poRecalcAll,30);
 }
 function poReadLines(){
