@@ -309,6 +309,8 @@ label.fld>span{display:block;margin-bottom:5px}
 /* بطاقات المنتجات في الكاشير أوضح */
 .prod:hover{border-color:var(--brand);box-shadow:var(--shadow-lg);transform:translateY(-2px)}
 .kbd{display:inline-block;font:600 11.5px/1.4 ui-monospace,Consolas,monospace;padding:1px 6px;border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;background:var(--surface);color:var(--ink);white-space:nowrap;direction:ltr}
+tr[tabindex]:focus{outline:2px solid var(--brand);outline-offset:-2px;background:color-mix(in srgb,var(--brand) 8%,transparent)}
+.prod:focus{outline:none;border-color:var(--brand);box-shadow:0 0 0 3px var(--ring)}
 .kbd-hint{margin-top:8px;font-size:12px;color:var(--muted);line-height:2}
 @media (hover:none){.kbd-hint{display:none}}
 </style>
@@ -1158,8 +1160,8 @@ function renderImportReview(){
       <td style="max-width:230px">${mi?`<div style="font-weight:600">${esc(mi.name)}</div><div style="font-size:11px;color:var(--muted)">جمهور Genius: ${moneyp(mi.sell)}</div>`:`<span style="color:var(--danger)">— مش متطابق —</span>`}
         ${(r.candidates&&r.candidates.length>1)?`<div style="margin-top:4px;display:flex;gap:4px;flex-wrap:wrap">${r.candidates.map(cd=>`<button class="pill ${cd.id===r.matched?'g':'n'}" style="cursor:pointer;border:0" onclick="impSetMatch(${i},'${cd.id}')" title="${esc(cd.name)}">${esc(cd.name.slice(0,22))}</button>`).join('')}</div>`:''}</td>
       <td><span class="pill ${c[1]}">${c[0]}</span></td>
-      <td style="width:70px"><input type="number" min="0" step="1" value="${r.qty||''}" style="width:64px;text-align:center" oninput="impResult[${i}].qty=+this.value||0"></td>
-      <td style="width:84px"><input type="number" min="0" step="0.01" value="${r.pur_price||''}" placeholder="تلقائي" style="width:78px;text-align:center" oninput="impResult[${i}].pur_price=+this.value||0"></td>
+      <td style="width:70px"><input id="impq_${i}" type="number" min="0" step="1" value="${r.qty||''}" style="width:64px;text-align:center" oninput="impResult[${i}].qty=+this.value||0"></td>
+      <td style="width:84px"><input id="impp_${i}" type="number" min="0" step="0.01" value="${r.pur_price||''}" placeholder="تلقائي" style="width:78px;text-align:center" oninput="impResult[${i}].pur_price=+this.value||0"></td>
       <td class="num" style="font-size:11.5px">${moneyp(r.pub_price)}</td>
       <td style="white-space:nowrap"><button class="ic-btn" title="بحث يدوي" onclick="impSearch(${i})">${icon('search')}</button><button class="ic-btn" title="حذف السطر" onclick="impResult.splice(${i},1);renderImportReview()">${icon('trash')}</button></td>
     </tr>`}).join('')}</tbody>
@@ -1620,6 +1622,21 @@ function kbHelp(){
     <kbd class="kbd">Ctrl + Enter</kbd><span>تحويل لفاتورة شراء على Genius</span>
     <kbd class="kbd">Ctrl + Delete</kbd><span>حذف الصنف الحالي</span>
     <kbd class="kbd">F2</kbd><span>خانة المورد</span>
+    <b style="grid-column:1/-1;margin-top:10px">مراجعة فاتورة المورد (استيراد)</b>
+    <kbd class="kbd">Enter</kbd><span>كمية ← سعر الشرا ← الصنف اللي بعده (Shift+Enter رجوع)</span>
+    <kbd class="kbd">↑ ↓</kbd><span>نفس الخانة في الصنف اللي فوق / تحت</span>
+    <kbd class="kbd">Ctrl + Enter</kbd><span>إنشاء أمر الشراء</span>
+    <kbd class="kbd">Ctrl + Delete</kbd><span>حذف السطر · <kbd class="kbd">F2</kbd> المورد</span>
+    <b style="grid-column:1/-1;margin-top:10px">نقطة البيع</b>
+    <kbd class="kbd">↓</kbd><span>من البحث للنتايج، والأسهم بينهم · Enter يضيف ويرجعك للبحث</span>
+    <kbd class="kbd">+ / −</kbd><span>كمية آخر صنف (والبحث فاضي)</span>
+    <kbd class="kbd">F2</kbd><span>البحث · <kbd class="kbd">F4</kbd> الخصم</span>
+    <kbd class="kbd">F9</kbd><span>إتمام البيع (أو Ctrl+Enter)</span>
+    <kbd class="kbd">Ctrl + Delete</kbd><span>حذف آخر صنف</span>
+    <b style="grid-column:1/-1;margin-top:10px">النواقص والقوائم</b>
+    <kbd class="kbd">↓</kbd><span>من البحث لأول صف · ↑↓ بين الصفوف</span>
+    <kbd class="kbd">مسافة</kbd><span>تحديد الصنف في النواقص · <kbd class="kbd">Ctrl + Enter</kbd> أمر / فاتورة بالمختار</span>
+    <kbd class="kbd">Enter</kbd><span>فتح الصف (فاتورة، أمر شراء…)</span>
     <b style="grid-column:1/-1;margin-top:10px">الصلاحية</b>
     <span style="grid-column:1/-1;color:var(--muted)">اكتبها أرقام: <b dir="ltr">1026</b> أو <b dir="ltr">10/26</b> أو <b dir="ltr">10/2026</b> (شهر/سنة) — أو <b dir="ltr">15/10/2026</b> لو باليوم.</span>
   </div>`,'',null);
@@ -1633,6 +1650,80 @@ document.addEventListener('keydown',e=>{
   if(e.key==='/'||(e.code==='Slash'&&!e.shiftKey)){const s=document.querySelector('#view .search input, #view input[type=search]');if(s){e.preventDefault();poFocus(s);}return;}
   if(e.key==='?'||e.key==='؟'||(e.code==='Slash'&&e.shiftKey)){e.preventDefault();kbHelp();return;}
 });
+
+/* ===== التنقّل بالكيبورد في باقي الشاشات ===== */
+// (١) مراجعة فاتورة المورد المستوردة: Enter كمية ← سعر الشرا ← الصنف اللي بعده · ↑↓ · Ctrl+Enter أمر الشراء · Ctrl+Delete حذف · F2 المورد
+function impKey(e,t){
+  const m=/^imp([qp])_(\d+)$/.exec(t.id||''), ctrl=e.ctrlKey||e.metaKey;
+  if(!m&&t.id!=='imp_vend')return false;
+  if(ctrl&&e.key==='Enter'){e.preventDefault();impBuildPO();return true;}
+  if(e.key==='F2'){e.preventDefault();poFocus($('#imp_vend'));return true;}
+  if(t.id==='imp_vend'){if(e.key==='Enter'&&!ctrl)setTimeout(()=>poFocus($('#impq_0')),0);return e.key==='Enter';}
+  const f=m[1], i=+m[2], n=(impResult||[]).length;
+  if(ctrl&&e.key==='Delete'){e.preventDefault();impResult.splice(i,1);renderImportReview();poFocus($('#impq_'+Math.min(i,impResult.length-1)));return true;}
+  if(e.key==='Enter'){e.preventDefault();
+    const L=[];for(let k=0;k<n;k++){L.push('impq_'+k,'impp_'+k);}
+    const j=L.indexOf(t.id)+(e.shiftKey?-1:1);if(j>=0&&j<L.length)poFocus($('#'+L[j]));return true;}
+  if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();poFocus($('#imp'+f+'_'+(i+(e.key==='ArrowDown'?1:-1))));return true;}
+  return false;
+}
+// (٢) نقطة البيع: ↓ من البحث للنتايج، الأسهم بين النتايج، Enter يضيف ويرجع للبحث
+//     F2 البحث · F4 الخصم · F9 أو Ctrl+Enter إتمام البيع · + / − كمية آخر صنف · Ctrl+Delete حذف آخر صنف
+function posKey(e,t){
+  const ctrl=e.ctrlKey||e.metaKey, pq=$('#pq'), last=cart[cart.length-1];
+  const backToSearch=()=>setTimeout(()=>{const q=$('#pq');if(q){q.focus();q.select();}},0);
+  if(e.key==='F2'){e.preventDefault();backToSearch();return true;}
+  if(e.key==='F4'){e.preventDefault();poFocus(document.querySelector('#psum input[type=number]'));return true;}
+  if(e.key==='F9'||(ctrl&&e.key==='Enter')){e.preventDefault();if(cart.length)checkout();backToSearch();return true;}
+  if(ctrl&&e.key==='Delete'&&last){e.preventDefault();posDel(last.item);backToSearch();return true;}
+  if(t===pq){
+    if(e.key==='ArrowDown'){const b=document.querySelector('#presults .prod');if(b){e.preventDefault();b.focus();}return true;}
+    if((e.key==='+'||e.key==='-'||e.key==='−')&&!pq.value.trim()&&last){e.preventDefault();posQty(last.item,e.key==='+'?1:-1);backToSearch();return true;}
+    return false;}
+  if(t.classList&&t.classList.contains('prod')){
+    const B=[...document.querySelectorAll('#presults .prod')], k=B.indexOf(t);
+    const fwd=e.key==='ArrowDown'||e.key==='ArrowLeft', back=e.key==='ArrowUp'||e.key==='ArrowRight'; // RTL: الشمال = اللي بعده
+    if(fwd||back){e.preventDefault();const nx=B[k+(fwd?1:-1)];if(nx)nx.focus();else if(back)backToSearch();return true;}
+    if(e.key==='Enter'){e.preventDefault();t.click();backToSearch();return true;}
+    return false;}
+  if(t.closest&&t.closest('#pcart .qty')&&t.tagName==='INPUT'&&e.key==='Enter'){e.preventDefault();t.blur();backToSearch();return true;}
+  return false;
+}
+// (٣) النواقص: ↑↓ بين أصناف الجدول (على خانة التحديد) · مسافة تحديد · Ctrl+Enter أمر/فاتورة بالمختار
+function psKey(e,t){
+  const ctrl=e.ctrlKey||e.metaKey;
+  if(ctrl&&e.key==='Enter'&&purchSel.size){e.preventDefault();psToPO();return true;}
+  if(t.type==='checkbox'&&t.closest&&t.closest('#purchBody tbody')&&(e.key==='ArrowDown'||e.key==='ArrowUp')){
+    e.preventDefault();const tr=t.closest('tr');const nx=e.key==='ArrowDown'?tr.nextElementSibling:tr.previousElementSibling;
+    const c=nx&&nx.querySelector('input[type=checkbox]');if(c){c.focus();c.scrollIntoView&&c.scrollIntoView({block:'nearest'});}return true;}
+  if(t.id==='pq'&&e.key==='ArrowDown'){const c=document.querySelector('#purchBody tbody input[type=checkbox]');if(c){e.preventDefault();c.focus();}return true;}
+  return false;
+}
+// (٤) أي قائمة صفوفها بتتفتح بالضغط (الفواتير وغيرها): ↓ من البحث للصفوف، ↑↓ بينهم، Enter يفتح
+function rowKey(e,t){
+  if(t.tagName==='TR'&&t.hasAttribute('tabindex')){
+    if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();let nx=e.key==='ArrowDown'?t.nextElementSibling:t.previousElementSibling;
+      while(nx&&!nx.hasAttribute('tabindex'))nx=e.key==='ArrowDown'?nx.nextElementSibling:nx.previousElementSibling;
+      if(nx){nx.focus();nx.scrollIntoView&&nx.scrollIntoView({block:'nearest'});}
+      else if(e.key==='ArrowUp'){const s=document.querySelector('#view .search input');if(s)poFocus(s);}return true;}
+    if(e.key==='Enter'){e.preventDefault();t.click();return true;}
+    return false;}
+  if(e.key==='ArrowDown'&&t.closest&&t.closest('#view .search')){const r=document.querySelector('#view tr[tabindex]');if(r){e.preventDefault();r.focus();}return true;}
+  return false;
+}
+function kbScreens(e){
+  if(e.altKey||e.defaultPrevented)return;
+  const t=e.target;if(!t||!t.tagName)return;
+  if($('#modal-root').innerHTML)return; // جوه النوافذ (أمر الشراء ليه اختصاراته)
+  if(impKey(e,t))return;
+  if(route==='pos'&&posKey(e,t))return;
+  if(route==='purch'&&purchTab==='suggest'&&psKey(e,t))return;
+  rowKey(e,t);
+}
+document.addEventListener('keydown',kbScreens);
+// الصفوف اللي بتتفتح بالضغط تبقى قابلة للتركيز بالكيبورد
+try{new MutationObserver(()=>{document.querySelectorAll('#view tr[onclick]:not([tabindex])').forEach(r=>r.setAttribute('tabindex','0'));})
+  .observe(document.body,{childList:true,subtree:true});}catch(e){}
 
 function poSubmit(status){
   const vname=fval('po_vend').trim();
