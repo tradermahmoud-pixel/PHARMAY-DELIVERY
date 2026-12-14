@@ -173,6 +173,59 @@ const base = req => req.baseUrl || '/erp';
 
 app.get('/healthz', (_req, res) => res.type('text').send(ready ? 'ok' : (migrateErr ? 'db-error' : 'starting')));
 
+// مؤشرات «برامجي» (لوحة اللينكات): نفس أرقام لوحة التحكم، بمفتاح HUB_KEY — انظر hub.js
+const hub = require('./hub');
+const cairoDay = (off = 0) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(new Date(Date.now() - off * 864e5));
+async function hubCash() {
+  const dr = await pool.query(`SELECT COALESCE(SUM(COALESCE(NULLIF(data->>'balance',''),'0')::numeric) FILTER (WHERE COALESCE(data->>'active','true') <> 'false'),0) AS b, count(*)::int AS n
+                               FROM docs WHERE col='gdrawers' AND NOT deleted`);
+  if (dr.rows[0].n) return Math.round(+dr.rows[0].b * 100) / 100;
+  const m = await pool.query(`SELECT count(*)::int AS n, COALESCE(SUM(CASE WHEN data->>'type'='out' THEN -1 ELSE 1 END * COALESCE(NULLIF(data->>'amount','')::numeric,0)),0) AS b
+                              FROM docs WHERE col='cash' AND NOT deleted`);
+  return m.rows[0].n ? +m.rows[0].b : null;
+}
+async function hubAttendance() {
+  const ARR = "replace(COALESCE(data->>'arrive',''),'T',' ')";
+  const { rows } = await pool.query(`
+    WITH c AS (SELECT now() AT TIME ZONE 'Africa/Cairo' AS t),
+    a AS (SELECT data FROM docs, c WHERE col='attendance' AND NOT deleted
+            AND ((data->>'day') = to_char(c.t,'YYYY-MM-DD') OR ${ARR} >= to_char(c.t - interval '24 hours','YYYY-MM-DD HH24:MI')))
+    SELECT
+      (SELECT count(DISTINCT data->>'emp_id') FROM a, c WHERE (data->>'day') = to_char(c.t,'YYYY-MM-DD'))::int AS today,
+      (SELECT count(DISTINCT data->>'emp_id') FROM a, c WHERE COALESCE(NULLIF(data->>'leave',''), NULLIF(data->>'leave_ts','')) IS NULL
+          AND ${ARR} >= to_char(c.t - interval '24 hours','YYYY-MM-DD HH24:MI'))::int AS present`);
+  return rows[0] || { today: 0, present: 0 };
+}
+async function hubKpi() {
+  const [S, ST, P, cash, att, vend] = await Promise.all([
+    memo('sales', 60000, salesSummaryData), memo('stock', 60000, stockSummaryData), memo('parties', 60000, partiesSummaryData),
+    memo('hub_cash', 60000, hubCash), memo('hub_att', 60000, hubAttendance),
+    memo('hub_vend', 60000, async () => +(await pool.query(`SELECT COALESCE(SUM(GREATEST(COALESCE(NULLIF(data->>'balance','')::numeric,0),0)),0) AS v
+                                                              FROM docs WHERE col='vendors' AND NOT deleted`)).rows[0].v),
+  ]);
+  const by = {}; (S.daily || []).forEach((r) => { by[r.day] = { sales: +r.sales || 0, profit: +r.profit || 0, n: +r.n || 0 }; });
+  const z = { sales: 0, profit: 0, n: 0 };
+  const t = by[cairoDay(0)] || z, y = by[cairoDay(1)] || z;
+  let mS = 0, mP = 0; const m0 = cairoDay(29);
+  for (const d in by) if (d >= m0) { mS += by[d].sales; mP += by[d].profit; }
+  const spark = []; for (let i = 13; i >= 0; i--) spark.push(Math.round((by[cairoDay(i)] || z).sales));
+  return {
+    hero: { label: 'مبيعات اليوم', value: t.sales, fmt: 'money', sub: `${t.n} فاتورة · أمس ${hub.n0(y.sales)}` },
+    stats: [
+      { label: 'ربح اليوم', value: t.profit, fmt: 'money', sub: `هامش ${t.sales ? Math.round(t.profit / t.sales * 100) : 0}%` },
+      { label: 'الحضور دلوقتي', value: att.present, fmt: 'int', unit: 'موظف', sub: `حضروا النهاردة ${att.today}` },
+      { label: 'رصيد الخزنة', value: cash, fmt: 'money', sub: cash === null ? 'شغّل مزامنة الخزنة' : 'صافي النقدية (Genius)' },
+      { label: 'قيمة المخزون', value: +ST.stock_value || 0, fmt: 'money', sub: `${hub.n0(ST.items)} صنف` },
+      { label: 'أصناف تحت الحد', value: +ST.low_count || 0, fmt: 'int', tone: +ST.low_count ? 'bad' : '', sub: 'تحتاج إعادة طلب' },
+      { label: 'ديون العملاء', value: +P.cust_debt || 0, fmt: 'money', sub: 'مستحق لنا' },
+      { label: 'مديونية الموردين', value: vend, fmt: 'money', sub: 'مستحق علينا' },
+      { label: 'مبيعات الشهر', value: mS, fmt: 'money', sub: `ربح ${hub.n0(mP)}` },
+    ],
+    spark: { label: 'المبيعات — آخر ١٤ يوم', values: spark },
+  };
+}
+app.all('/hub-kpi', (req, res) => hub.handle(req, res, hubKpi));
+
 app.post('/api/login', async (req, res) => {
   try {
     const u = String(req.body.username || '').trim().toLowerCase();
@@ -239,30 +292,7 @@ function bustSummaries() { _sum.clear(); }
 // ملخّص المبيعات للوحة التحكم (محسوب في السيرفر — رد صغير وسريع، بكاش ٦٠ث)
 app.get('/api/sales-summary', auth, async (_req, res) => {
   try {
-    const out = await memo('sales', 60000, async () => {
-    const daily = await pool.query(
-      `SELECT d.data->>'date' AS day,
-              SUM((d.data->>'total')::numeric) AS sales,
-              SUM(COALESCE(li.p,0)) - SUM(COALESCE((d.data->>'discount')::numeric,0)) AS profit,
-              count(*) AS n
-       FROM docs d
-       LEFT JOIN LATERAL (
-         SELECT SUM(((l->>'price')::numeric - COALESCE((l->>'cost')::numeric,0)) * (l->>'qty')::numeric) AS p
-         FROM jsonb_array_elements(CASE WHEN jsonb_typeof(d.data->'lines')='array' THEN d.data->'lines' ELSE '[]'::jsonb END) l
-       ) li ON true
-       WHERE d.col='sales' AND NOT d.deleted
-         AND d.data->>'date' >= to_char((now() AT TIME ZONE 'Africa/Cairo')::date - 34, 'YYYY-MM-DD')
-       GROUP BY day`);
-    const top = await pool.query(
-      `SELECT l->>'name' AS name,
-              SUM((l->>'qty')::numeric) AS qty,
-              SUM((l->>'price')::numeric*(l->>'qty')::numeric) AS val
-       FROM docs d, jsonb_array_elements(CASE WHEN jsonb_typeof(d.data->'lines')='array' THEN d.data->'lines' ELSE '[]'::jsonb END) l
-       WHERE d.col='sales' AND NOT d.deleted
-         AND d.data->>'date' >= to_char((now() AT TIME ZONE 'Africa/Cairo')::date - 30, 'YYYY-MM-DD')
-       GROUP BY name ORDER BY val DESC NULLS LAST LIMIT 6`);
-    return { daily: daily.rows, top: top.rows };
-    });
+    const out = await memo('sales', 60000, salesSummaryData);
     res.json(out);
   } catch (e) { res.status(500).json({ error: 'summary', detail: e.message }); }
 });
@@ -1394,7 +1424,50 @@ app.get('/api/dead-stock', auth, async (req, res) => {
 
 app.get('/api/stock-summary', auth, async (_req, res) => {
   try {
-    const out = await memo('stock', 60000, async () => {
+    const out = await memo('stock', 60000, stockSummaryData);
+    res.json(out);
+  } catch (e) { res.status(500).json({ error: 'stock', detail: e.message }); }
+});
+
+/* ---- العملاء (خادمي، على كل العملاء) — عشان الأداء مش بيتزامنوا للموبايل ---- */
+// توحيد عربي للاسم + الهاتف (نفس منطق الأصناف)
+const CUST_NORM_SQL = normSql("COALESCE(data->>'name','')||' '||COALESCE(data->>'phone','')");
+
+// ملخّص الحسابات للوحة التحكم (عدد العملاء + إجمالي ديونهم) بدون تحميل الكل
+app.get('/api/parties-summary', auth, async (_req, res) => {
+  try {
+    const out = await memo('parties', 60000, partiesSummaryData);
+    res.json(out);
+  } catch (e) { res.status(500).json({ error: 'parties', detail: e.message }); }
+});
+
+/* دوال الملخّصات — نفس الحسبة للوحة التحكم ولمؤشرات «برامجي» (hub-kpi) */
+async function salesSummaryData() {
+    const daily = await pool.query(
+      `SELECT d.data->>'date' AS day,
+              SUM((d.data->>'total')::numeric) AS sales,
+              SUM(COALESCE(li.p,0)) - SUM(COALESCE((d.data->>'discount')::numeric,0)) AS profit,
+              count(*) AS n
+       FROM docs d
+       LEFT JOIN LATERAL (
+         SELECT SUM(((l->>'price')::numeric - COALESCE((l->>'cost')::numeric,0)) * (l->>'qty')::numeric) AS p
+         FROM jsonb_array_elements(CASE WHEN jsonb_typeof(d.data->'lines')='array' THEN d.data->'lines' ELSE '[]'::jsonb END) l
+       ) li ON true
+       WHERE d.col='sales' AND NOT d.deleted
+         AND d.data->>'date' >= to_char((now() AT TIME ZONE 'Africa/Cairo')::date - 34, 'YYYY-MM-DD')
+       GROUP BY day`);
+    const top = await pool.query(
+      `SELECT l->>'name' AS name,
+              SUM((l->>'qty')::numeric) AS qty,
+              SUM((l->>'price')::numeric*(l->>'qty')::numeric) AS val
+       FROM docs d, jsonb_array_elements(CASE WHEN jsonb_typeof(d.data->'lines')='array' THEN d.data->'lines' ELSE '[]'::jsonb END) l
+       WHERE d.col='sales' AND NOT d.deleted
+         AND d.data->>'date' >= to_char((now() AT TIME ZONE 'Africa/Cairo')::date - 30, 'YYYY-MM-DD')
+       GROUP BY name ORDER BY val DESC NULLS LAST LIMIT 6`);
+    return { daily: daily.rows, top: top.rows };
+}
+
+async function stockSummaryData() {
     // حد الطلب في Genius غالبًا صفر لكل الأصناف، فنحسب "تحت الحد" من معدل الاستهلاك الفعلي:
     // صنف يُعتبر ناقص لو بيتباع (مبيعات ٣٠ يوم > 0) ورصيده أقل من تغطية ~١٥ يوم (q30*0.5)،
     // أو لو له حد طلب يدوي محدد ورصيده وصله. COVER=0.5 يعني نصف مبيعات الشهر = ١٥ يوم.
@@ -1430,28 +1503,15 @@ app.get('/api/stock-summary', auth, async (_req, res) => {
       id: r.id, name: r.name, name_ar: r.name_ar, vendor: r.vendor,
       stock: +r.stock || 0, min: +r.min || 0, q30: +r.q30 || 0,
     })) });
-    });
-    res.json(out);
-  } catch (e) { res.status(500).json({ error: 'stock', detail: e.message }); }
-});
+}
 
-/* ---- العملاء (خادمي، على كل العملاء) — عشان الأداء مش بيتزامنوا للموبايل ---- */
-// توحيد عربي للاسم + الهاتف (نفس منطق الأصناف)
-const CUST_NORM_SQL = normSql("COALESCE(data->>'name','')||' '||COALESCE(data->>'phone','')");
-
-// ملخّص الحسابات للوحة التحكم (عدد العملاء + إجمالي ديونهم) بدون تحميل الكل
-app.get('/api/parties-summary', auth, async (_req, res) => {
-  try {
-    const out = await memo('parties', 60000, async () => {
+async function partiesSummaryData() {
       const { rows } = await pool.query(
         `SELECT count(*)::int AS cust_count,
                 COALESCE(SUM(GREATEST(COALESCE(NULLIF(data->>'balance','')::numeric,0),0)),0) AS cust_debt
          FROM docs WHERE col='customers' AND NOT deleted`);
       return rows[0];
-    });
-    res.json(out);
-  } catch (e) { res.status(500).json({ error: 'parties', detail: e.message }); }
-});
+}
 
 // بحث/قائمة العملاء — بحث عربي ذكي بالاسم أو الهاتف، الأعلى ديونًا أولًا
 app.get('/api/customers', auth, async (req, res) => {
