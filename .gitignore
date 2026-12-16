@@ -1,2 +1,6 @@
 node_modules
 .env
+
+# التحديث التلقائي على السيرفر المحلي
+.auto-deploy/
+.auto-deploy.json*

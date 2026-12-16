@@ -1,5 +1,8 @@
 // Pharmacy delivery — API server
 // Node + Express + Postgres. Serves the mobile web app from /public.
+// على السيرفر المحلي: العملية دي بتراقب GitHub وتشغّل البرنامج نفسه كعملية فرعية (شوف autodeploy.js)
+const deploy = require("./autodeploy");
+if (deploy.takeOver(__filename, __dirname)) return;
 const express = require("express");
 const compression = require("compression");
 const path = require("path");
@@ -1385,5 +1388,5 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: "حصلت مشكلة في السيرفر، جرّب تاني" });
 });
 
-migrate().then(() => app.listen(PORT, () => console.log("Listening on " + PORT)))
+migrate().then(() => { const srv = app.listen(PORT, () => { console.log("Listening on " + PORT); deploy.attach(srv); }); })
   .catch(e => { console.error("Migration failed", e); process.exit(1); });
