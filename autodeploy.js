@@ -134,7 +134,7 @@ function supervise(entry, root) {
   };
   const start = () => {
     const st = readState(root) || {};
-    const k = cp.fork(entry, process.argv.slice(2), { cwd: process.cwd(), env: { ...process.env, AUTODEPLOY_CHILD: '1', AUTODEPLOY_SHA: st.sha || '' } });
+    const k = cp.fork(entry, process.argv.slice(2), { cwd: process.cwd(), windowsHide: true, env: { ...process.env, AUTODEPLOY_CHILD: '1', AUTODEPLOY_SHA: st.sha || '' } });
     kid = k; k.up = false;
     k.on('message', m => { if (m === 'up') k.up = true; else if (m === 'check') tick(true); });
     k.on('error', e => log('مشكلة في التشغيل: ' + e.message));
