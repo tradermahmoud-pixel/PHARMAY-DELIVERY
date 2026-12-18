@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#082621">
-<title>صيدلية الجزار</title>
+<title>صيدلية {{PHARM}}</title>
 <link rel="manifest" href="/erp/manifest.json">
 <link rel="icon" href="/erp/icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -454,7 +454,7 @@ function go(k){if(delivTimer){clearInterval(delivTimer);delivTimer=null}route=k;
 function openNav(){$('#nav').classList.add('open');$('#scrim').classList.add('on')}
 function closeNav(){$('#nav').classList.remove('open');$('#scrim').classList.remove('on')}
 function buildNav(){
-  let h=`<div class="brand"><span class="mk"><svg viewBox="0 0 24 24" width=23 height=23 fill="none" stroke="#1E1606" stroke-width="2" stroke-linecap="round"><path d="M12 3v18M3 12h18"/><circle cx="12" cy="12" r="9"/></svg></span><div><b>الجزار</b><span>نظام إدارة الصيدلية</span></div></div>`;
+  let h=`<div class="brand"><span class="mk"><svg viewBox="0 0 24 24" width=23 height=23 fill="none" stroke="#1E1606" stroke-width="2" stroke-linecap="round"><path d="M12 3v18M3 12h18"/><circle cx="12" cy="12" r="9"/></svg></span><div><b>{{PHARM}}</b><span>نظام إدارة الصيدلية</span></div></div>`;
   let curSec='', shownSec='';
   for(const r of ROUTES){
     if(r.sec)curSec=r.sec; // القسم الحالي يُحمَل حتى لو الصنف الأول متخفي
@@ -806,7 +806,7 @@ function printReceipt(s){
   const w=window.open('','_print','width=380,height=600');if(!w)return;
   const rows=(s.lines||[]).map(l=>`<tr><td>${esc(l.name)}</td><td style="text-align:center">${num(l.qty)}</td><td style="text-align:left">${num(l.price*l.qty)}</td></tr>`).join('');
   w.document.write(`<html dir=rtl><head><meta charset=utf-8><title>فاتورة #${s.no}</title><style>body{font-family:Tahoma;font-size:12px;padding:8px;color:#000}h2{text-align:center;margin:4px 0}table{width:100%;border-collapse:collapse}td,th{padding:3px 2px;border-bottom:1px dashed #999;text-align:right}.t{font-size:15px;font-weight:bold;text-align:left}hr{border:0;border-top:1px dashed #000}</style></head><body>
-  <h2>صيدلية الجزار</h2><div style="text-align:center">فاتورة #${s.no} — ${dmy(s.date)}</div><hr>
+  <h2>صيدلية {{PHARM}}</h2><div style="text-align:center">فاتورة #${s.no} — ${dmy(s.date)}</div><hr>
   <table><thead><tr><th>الصنف</th><th style="text-align:center">كمية</th><th style="text-align:left">قيمة</th></tr></thead><tbody>${rows}</tbody></table><hr>
   <table>${s.discount?`<tr><td>خصم</td><td class=t style="text-align:left">${num(s.discount)}</td></tr>`:''}<tr><td>الإجمالي</td><td class=t style="text-align:left">${num(s.total)} ج.م</td></tr></table>
   <p style="text-align:center;margin-top:10px">شكراً لزيارتكم 🌿</p>
@@ -2375,7 +2375,7 @@ function repFetch(){
     .catch(()=>{s.loading=false;const d=document.getElementById('repDoc');if(d)d.innerHTML='<div class="empty">تعذّر تحميل التقرير</div>';});
 }
 /* --- بناة الأقسام (تُستخدم للعرض والطباعة) --- */
-function repHead(title,name,meta){return `<div class="rep-head"><div><h1>${title}</h1><div class="rep-sub">صيدلية الجزار · ${repNowStr()} · فترة: ${esc(repPeriodLabel())}</div></div><div class="rep-logo">الجزار</div></div>
+function repHead(title,name,meta){return `<div class="rep-head"><div><h1>${title}</h1><div class="rep-sub">صيدلية {{PHARM}} · ${repNowStr()} · فترة: ${esc(repPeriodLabel())}</div></div><div class="rep-logo">{{PHARM}}</div></div>
   <h2>${esc(name||'')}</h2>${meta?`<div class="rep-meta">${meta}</div>`:''}`;}
 function custKpis(j){const c=j.customer,lt=j.ledger_totals,st=j.sales_totals,rt=j.returns_totals,bal=+c.balance||0;
   return `<div class="rep-kpis">
@@ -2469,7 +2469,7 @@ const REP_PRINT_CSS=`*{font-family:"Segoe UI",Tahoma,Arial,sans-serif;box-sizing
     .tg{font-size:11px;padding:1px 6px;border-radius:5px}.tg.good{background:#e7f5ef;color:#0B8C6B}.tg.bad{background:#fdeaea;color:#c0392b}.rep-empty{color:#888;font-size:12px}`;
 function repPrintDoc(inner){
   const w=window.open('','_blank');if(!w)return toast('اسمح بالنوافذ المنبثقة للطباعة','err');
-  w.document.write(`<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>تقرير — صيدلية الجزار</title><style>${REP_PRINT_CSS}</style></head><body>${inner}<scr`+`ipt>window.onload=function(){print();setTimeout(function(){close()},400)}<\/scr`+`ipt></body></html>`);
+  w.document.write(`<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>تقرير — صيدلية {{PHARM}}</title><style>${REP_PRINT_CSS}</style></head><body>${inner}<scr`+`ipt>window.onload=function(){print();setTimeout(function(){close()},400)}<\/scr`+`ipt></body></html>`);
   w.document.close();
 }
 function repPrint(){if(!repState.data)return toast('التقرير لسه بيحمّل','err');repPrintDoc(repFullHtml());}
@@ -2518,7 +2518,7 @@ function rcFetch(){
   fetch(u,{credentials:'same-origin'}).then(r=>r.ok?r.json():Promise.reject()).then(j=>{s.data=j;s.loading=false;rcRenderBody();})
     .catch(()=>{s.loading=false;const d=document.getElementById('rcBody');if(d)d.innerHTML='<div class="empty">تعذّر تحميل التقرير</div>';});
 }
-function rcHead(){return `<div class="rep-head"><div><h1>${rcState.tab==='emp'&&rcState.empView==='att'?'تقرير حضور الموظفين':RC_TITLE[rcState.tab]}</h1><div class="rep-sub">صيدلية الجزار · ${repNowStr()} · فترة: ${esc(rcPeriodLabel())}</div></div><div class="rep-logo">الجزار</div></div>`;}
+function rcHead(){return `<div class="rep-head"><div><h1>${rcState.tab==='emp'&&rcState.empView==='att'?'تقرير حضور الموظفين':RC_TITLE[rcState.tab]}</h1><div class="rep-sub">صيدلية {{PHARM}} · ${repNowStr()} · فترة: ${esc(rcPeriodLabel())}</div></div><div class="rep-logo">{{PHARM}}</div></div>`;}
 function rcTbl(head,rows,empty){return rows.length?`<table><thead><tr>${head}</tr></thead><tbody>${rows.join('')}</tbody></table>`:`<p class="rep-empty">${empty||'لا بيانات في الفترة.'}</p>`;}
 function rcBodyHtml(){
   const s=rcState,j=s.data;if(!j)return '';
