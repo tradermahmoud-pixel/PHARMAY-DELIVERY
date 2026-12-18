@@ -1,6 +1,6 @@
 {
-  "name": "صيدلية الجزار",
-  "short_name": "الجزار",
+  "name": "صيدلية {{PHARM}}",
+  "short_name": "{{PHARM}}",
   "lang": "ar",
   "dir": "rtl",
   "start_url": "/erp/",

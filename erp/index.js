@@ -6,10 +6,13 @@
 const express = require('express');
 const crypto = require('crypto');
 const path = require('path');
+const fs = require('fs');
 const { Pool } = require('pg');
 
 const DATABASE_URL = process.env.DATABASE_URL;
 const SCHEMA = (process.env.ERP_SCHEMA || 'saydaliya').replace(/[^a-zA-Z0-9_]/g, '') || 'saydaliya';
+// اسم الصيدلية — بييجي من إعداد واحد عشان نفس الكود يشتغل لأكتر من صيدلية. الافتراضي «الجزار».
+const PHARM = (process.env.PHARMACY_NAME || 'الجزار').trim() || 'الجزار';
 
 /* توحيد عربي موسّع للبحث: يشيل التشكيل، ويوحّد الألف/الياء/التاء المربوطة/الهمزات،
    والكاف والياء الفارسية، والأرقام العربية↔اللاتينية (٥٠٠ = 500). */
@@ -1793,14 +1796,23 @@ app.get('/api/rep/treasury', auth, async (req, res) => {
 
 /* static + pages (served under the mount, e.g. /erp/...) */
 const pub = path.join(__dirname, 'public');
+// بنحقن اسم الصيدلية ({{PHARM}}) في صفحات الـ HTML والـ manifest لحظة ما بنخدمها.
+// بنقرا الملف مع كل طلب (زي sendFile) عشان أي تحديث للكود يوصل فورًا من غير إعادة تشغيل.
+function sendInjected(res, file, type) {
+  try {
+    const html = fs.readFileSync(path.join(pub, file), 'utf8').replace(/\{\{PHARM\}\}/g, PHARM);
+    res.set('Cache-Control', 'no-cache').type(type).send(html);
+  } catch (e) { res.status(500).send('error'); }
+}
+// الـ manifest لازم يتخدم بالاسم المحقون قبل static
+app.get('/manifest.json', (_req, res) => sendInjected(res, 'manifest.json', 'application/manifest+json'));
 app.use(express.static(pub, { index: false, maxAge: '1h' }));
-app.get('/login', (_req, res) => res.sendFile(path.join(pub, 'login.html')));
+app.get('/login', (_req, res) => sendInjected(res, 'login.html', 'html'));
 app.get('*', async (req, res) => {
   try {
     const u = await userByToken(cookies(req)[COOKIE]);
     if (!u) return res.redirect(base(req) + '/login');
-    res.set('Cache-Control', 'no-cache'); // دايمًا يتأكد من آخر نسخة عشان التحديثات توصل فورًا
-    res.sendFile(path.join(pub, 'app.html'));
+    sendInjected(res, 'app.html', 'html'); // دايمًا آخر نسخة عشان التحديثات توصل فورًا
   } catch (e) { res.redirect(base(req) + '/login'); }
 });
 
