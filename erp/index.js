@@ -785,13 +785,18 @@ async function searchItems(raw, o) {
   )`);
   itemFilters(o, base);
   let matchCond = '', rank = null;
+  // ترتيب «الاسم» مع كلمة بحث = الأقرب للبحث الأول (زي نقطة البيع). أي ترتيب تاني بيتطبّق زي ما هو.
+  const explicit = !!(o.sort && ITEM_SORTS[o.sort]) && !(o.sort === 'name' && toks.length);
   if (toks.length) {
     matchCond = ' AND ' + toks.map(t => `${SA} LIKE ${p('%' + t + '%')}`).join(' AND ');
-    const wstart = toks.map(t => `(${SN} LIKE ${p(t + '%')} OR ${SN} LIKE ${p('% ' + t + '%')})`).join(' AND ');
-    rank = `CASE WHEN ${SN} LIKE ${p(qf + '%')} THEN 0 WHEN ${SN} LIKE ${p('% ' + qf + '%')} THEN 1 WHEN ${wstart} THEN 2 ELSE 3 END`;
+    // متغيرات الترتيب بتتضاف بس لو هتستخدم، وإلا Postgres بيرفض الاستعلام (could not determine data type of parameter)
+    if (!explicit) {
+      const wstart = toks.map(t => `(${SN} LIKE ${p(t + '%')} OR ${SN} LIKE ${p('% ' + t + '%')})`).join(' AND ');
+      rank = `CASE WHEN ${SN} LIKE ${p(qf + '%')} THEN 0 WHEN ${SN} LIKE ${p('% ' + qf + '%')} THEN 1 WHEN ${wstart} THEN 2 ELSE 3 END`;
+    }
   }
   let orderBy;
-  if (o.sort && ITEM_SORTS[o.sort]) orderBy = ITEM_SORTS[o.sort].replace(/\{SN\}/g, SN).replace(/\{SELL\}/g, SELL).replace(/\{STOCK\}/g, STOCK) + `, ${SN}`;
+  if (explicit) orderBy = ITEM_SORTS[o.sort].replace(/\{SN\}/g, SN).replace(/\{SELL\}/g, SELL).replace(/\{STOCK\}/g, STOCK) + `, ${SN}`;
   else if (rank) orderBy = `${rank}, ${SN}`;
   else orderBy = SN;
   const lp = p(lim), op = p(off);
@@ -818,7 +823,10 @@ app.get('/api/items-search', auth, async (req, res) => {
     const lim = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 40));
     if (!String(req.query.q || '').trim()) return res.json([]);
     const rows = await searchItems(req.query.q, { lim });
-    res.json(rows.map(r => Object.assign({ id: r.id }, r.data)));
+    // معدل البيع الشهري (المباع في ٣٠ يوم) لكل صنف — بيظهر جنب السعر في نقطة البيع
+    const q30 = {}, ids = rows.map(r => r.id);
+    if (ids.length) (await pool.query(`SELECT id, data->>'q30' AS q30 FROM docs WHERE col='istats' AND id = ANY($1)`, [ids])).rows.forEach(r => { q30[r.id] = +r.q30 || 0; });
+    res.json(rows.map(r => Object.assign({ id: r.id }, r.data, { q30: q30[r.id] || 0 })));
   } catch (e) { res.status(500).json({ error: 'search', detail: e.message }); }
 });
 
