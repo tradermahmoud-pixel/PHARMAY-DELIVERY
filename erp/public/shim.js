@@ -20,6 +20,8 @@
     del: (p) => api(p, { method: 'DELETE', headers: H }),
     me: null, users: [],
     async loadUsers() { try { this.users = await api('/api/users'); } catch (e) {} return this.users; },
+    roles: null,
+    async loadRoles() { try { this.roles = await api('/api/roles'); } catch (e) {} return this.roles; },
     async logout() { try { await this.post('/api/logout'); } catch (e) {} try { await IDB.set(CK, null); } catch (e) {} location.href = B + '/login'; },
   };
 
@@ -47,7 +49,7 @@
   }
   function persist(userId) {
     clearTimeout(saveT);
-    saveT = setTimeout(() => IDB.set(CK, { user: userId, seq, store }), 3000);
+    saveT = setTimeout(() => IDB.set(CK, { user: userId, pv: MZ.me && MZ.me.pv, seq, store }), 3000);
   }
   function match(q, d) {
     return q.w.every(([f, op, v]) => { const x = d && d[f]; if (x === undefined) return false; return op === '>' ? x > v : op === '>=' ? x >= v : op === '<' ? x < v : op === '==' ? x === v : true; });
@@ -69,7 +71,8 @@
   async function initialLoad() {
     const me = await api('/api/me'); MZ.me = me;
     const cached = await IDB.get(CK);
-    if (cached && cached.user === me.id && cached.store) { Object.assign(store, cached.store); seq = cached.seq || 0; }
+    // الكاش بيتستخدم بس لو صلاحيات المستخدم زي ما هي (pv)، غير كده بيتحمّل من الأول
+    if (cached && cached.user === me.id && cached.pv === me.pv && cached.store) { Object.assign(store, cached.store); seq = cached.seq || 0; }
     // تنظيف الكاش القديم: المجموعات التقيلة (مش بتتزامن للعميل) تُقرأ من الخادم عند الحاجة
     for (const k of ['sales', 'items', 'customers']) { if (store[k]) delete store[k]; }
     const t0 = performance.now();
@@ -78,7 +81,7 @@
     apply(r.docs); seq = r.seq; ready = true;
     MZ.syncMs = Math.round(performance.now() - t0); MZ.synced = r.docs.length; MZ.fromCache = !r.full;
     if (r.docs.length) persist(me.id);
-    MZ.loadUsers();
+    if (me.owner) MZ.loadUsers(); // قايمة المستخدمين للمالك بس
     poll();
   }
   let pollT = null, polling = false;

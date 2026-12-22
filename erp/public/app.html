@@ -445,9 +445,11 @@ const ROUTES=[
   {k:'shifts', t:'المناوبات', i:'clock'},
   {k:'finance', t:'المصروفات والمرتبات', i:'wallet'},
   {k:'emp',   t:'الموظفين',   i:'id', sec:'الإدارة'},
-  {k:'usr',   t:'المستخدمين والصلاحيات', i:'shield', owner:true},
+  {k:'usr',   t:'المستخدمين', i:'shield', owner:true},
+  {k:'roles', t:'الأدوار والصلاحيات', i:'users', owner:true},
   {k:'audit', t:'سجل التعديلات', i:'history', owner:true},
 ];
+function seeCost(){return !!(ME&&(ME.owner||ME.cost))} // التكلفة والربح: حسب الدور
 function canSee(k){ if(!ME)return false; if(ME.owner)return true; const p=ME.perms||[]; return p.indexOf(k)>=0; }
 let route='dash';
 function go(k){if(delivTimer){clearInterval(delivTimer);delivTimer=null}route=k;closeNav();window.scrollTo(0,0);render()}
@@ -464,7 +466,7 @@ function buildNav(){
     h+=`<a href="#" class="${route===r.k?'on':''}" onclick="go('${r.k}');return false">${icon(r.i)}<span>${r.t}</span></a>`;
   }
   const nm=(ME&&ME.name)||'مستخدم';
-  h+=`<div class="spacer"></div><div class="u"><span class="av">${esc(nm[0]||'؟')}</span><div class="nm"><b>${esc(nm)}</b><span style="color:#8EA7A0;font-size:11.5px">${ME&&ME.owner?'مدير':'كاشير'}</span></div><button class="logout-btn" onclick="MZ.logout()" title="تسجيل الخروج">${icon('out')}<span>خروج</span></button></div>`;
+  h+=`<div class="spacer"></div><div class="u"><span class="av">${esc(nm[0]||'؟')}</span><div class="nm"><b>${esc(nm)}</b><span style="color:#8EA7A0;font-size:11.5px">${esc(ME&&(ME.owner?'المالك':ME.roleName)||'')}</span></div><button class="logout-btn" onclick="MZ.logout()" title="تسجيل الخروج">${icon('out')}<span>خروج</span></button></div>`;
   $('#nav').innerHTML=h;
 }
 
@@ -509,7 +511,7 @@ function render(){
   const r=ROUTES.find(x=>x.k===route)||ROUTES[0];
   $('#title').textContent=r.t;
   const v=$('#view');
-  ({dash:vDash,pos:vPOS,invoices:vInvoices,delivery:vDelivery,items:vItems,stockcard:vStockCard,purch:vPurch,returns:vReturns,fin:vFin,accounts:vAccounts,reports:vReports,report:vReport,statements:vStmt,cheques:vCheques,cust:vCust,vend:vVend,cash:vCash,shifts:vShifts,finance:vFinance,emp:vEmp,usr:vUsr,audit:vAudit}[route]||vDash)(v);
+  ({dash:vDash,pos:vPOS,invoices:vInvoices,delivery:vDelivery,items:vItems,stockcard:vStockCard,purch:vPurch,returns:vReturns,fin:vFin,accounts:vAccounts,reports:vReports,report:vReport,statements:vStmt,cheques:vCheques,cust:vCust,vend:vVend,cash:vCash,shifts:vShifts,finance:vFinance,emp:vEmp,usr:vUsr,roles:vRoles,audit:vAudit}[route]||vDash)(v);
   try{v.classList.remove('va');void v.offsetWidth;v.classList.add('va');}catch(e){}
 }
 
@@ -527,10 +529,11 @@ function refreshSummary(force){
   if(summaryLoading)return; if(!force && Date.now()-summaryAt<15000)return;
   summaryLoading=true;const B=(window.__BASE__||'');
   Promise.all([
-    fetch(B+'/api/sales-summary',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null),
-    fetch(B+'/api/stock-summary',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null),
-    fetch(B+'/api/parties-summary',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null),
-    fetch(B+'/api/cash-genius?days=1',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null),
+    // كل ملخّص بيتطلب بس لو الدور يقدر يفتح شاشته (السيرفر كده كده بيرفض)
+    canSee('dash')?fetch(B+'/api/sales-summary',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null):Promise.resolve(null),
+    (canSee('dash')||canSee('items'))?fetch(B+'/api/stock-summary',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null):Promise.resolve(null),
+    (canSee('dash')||canSee('cust')||canSee('vend'))?fetch(B+'/api/parties-summary',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null):Promise.resolve(null),
+    (canSee('dash')||canSee('cash'))?fetch(B+'/api/cash-genius?days=1',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null):Promise.resolve(null),
     canSee('emp')?fetch(B+'/api/attendance-today',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null):Promise.resolve(null)
   ]).then(([s,st,ps,cg,at])=>{if(s)salesSummary=s;if(st)stockSum=st;if(ps)partiesSum=ps;if(cg)dashCash=cg;if(at)attToday=at;summaryAt=Date.now();if(route==='dash'){const vv=$('#view');if(vv)vDash(vv);}})
     .finally(()=>{summaryLoading=false});
@@ -560,13 +563,13 @@ function vDash(v){
   <div class="kpis">
     <div class="kpi accent hero clk" onclick="go('invoices')"><div class="t">${icon('pos')} مبيعات اليوم</div><div class="v">${money(tSales)}</div><div class="s">${today.n} فاتورة · أمس ${moneyp(yest.sales)}</div></div>
     ${canSee('emp')?attCardHtml():''}
-    <div class="kpi clk" onclick="go('fin')"><div class="t">${icon('profit')} ربح اليوم</div><div class="v">${money(tProfit)}</div><div class="s">هامش ${tSales?Math.round(tProfit/tSales*100):0}%</div></div>
+    ${seeCost()?`<div class="kpi clk" onclick="go('fin')"><div class="t">${icon('profit')} ربح اليوم</div><div class="v">${money(tProfit)}</div><div class="s">هامش ${tSales?Math.round(tProfit/tSales*100):0}%</div></div>`:''}
     <div class="kpi clk" onclick="go('cash')"><div class="t">${icon('cash')} رصيد الخزنة</div><div class="v">${cashV===null?'<small>—</small>':money(cashV)}</div><div class="s">${cashV===null?'شغّل مزامنة الخزنة':'صافي النقدية (Genius)'}</div></div>
-    <div class="kpi clk" onclick="go('items')"><div class="t">${icon('box')} قيمة المخزون</div><div class="v">${money(SS.stock_value)}</div><div class="s">${num(SS.items)} صنف</div></div>
+    ${seeCost()?`<div class="kpi clk" onclick="go('items')"><div class="t">${icon('box')} قيمة المخزون</div><div class="v">${money(SS.stock_value)}</div><div class="s">${num(SS.items)} صنف</div></div>`:''}
     <div class="kpi clk" onclick="itemFilter='low';go('items')"><div class="t">${icon('warn')} أصناف تحت الحد</div><div class="v" style="color:${SS.low_count?'var(--danger)':'var(--ok)'}">${num(SS.low_count)}</div><div class="s">تحتاج إعادة طلب</div></div>
     <div class="kpi clk" onclick="go('cust')"><div class="t">${icon('users')} ديون العملاء</div><div class="v">${money(custDebt())}</div><div class="s">مستحق لنا</div></div>
     <div class="kpi clk" onclick="go('vend')"><div class="t">${icon('truck')} مديونية الموردين</div><div class="v">${money(vendDebt())}</div><div class="s">مستحق علينا</div></div>
-    <div class="kpi clk" onclick="go('fin')"><div class="t">${icon('pos')} مبيعات الشهر</div><div class="v">${money(mSales)}</div><div class="s">ربح ${moneyp(mProfit)}</div></div>
+    <div class="kpi clk" onclick="go('fin')"><div class="t">${icon('pos')} مبيعات الشهر</div><div class="v">${money(mSales)}</div><div class="s">${seeCost()?'ربح '+moneyp(mProfit):'آخر ٣٠ يوم'}</div></div>
   </div>
   <div class="two">
     <div class="card" style="padding:18px">
@@ -610,18 +613,18 @@ function itemKpisHtml(){const s=itemsSS||{};return `
   <div class="kpi clk" onclick="itemFilter='instock';vItems($('#view'))"><div class="t">${icon('pkg')} أصناف برصيد</div><div class="v" style="color:var(--ok)">${num(s.in_stock||0)}</div><div class="s">المتاح أكبر من صفر</div></div>
   <div class="kpi clk" onclick="itemFilter='out';vItems($('#view'))"><div class="t">${icon('warn')} خلصت (رصيد ٠)</div><div class="v">${num(s.out_stock||0)}</div></div>
   <div class="kpi clk" onclick="itemFilter='low';vItems($('#view'))"><div class="t">${icon('warn')} تحت الحد</div><div class="v" style="color:${s.low_count?'var(--danger)':'var(--ok)'}">${num(s.low_count||0)}</div></div>
-  <div class="kpi"><div class="t">${icon('cash')} قيمة المخزون (تكلفة)</div><div class="v">${money(s.stock_value||0)}</div></div>
-  <div class="kpi"><div class="t">${icon('profit')} قيمته بالبيع</div><div class="v" style="color:var(--ok)">${money(s.stock_sell||0)}</div><div class="s">ربح متوقّع ${money((+s.stock_sell||0)-(+s.stock_value||0))}</div></div>`;}
+  ${seeCost()?`<div class="kpi"><div class="t">${icon('cash')} قيمة المخزون (تكلفة)</div><div class="v">${money(s.stock_value||0)}</div></div>`:''}
+  <div class="kpi"><div class="t">${icon('profit')} قيمته بالبيع</div><div class="v" style="color:var(--ok)">${money(s.stock_sell||0)}</div>${seeCost()?`<div class="s">ربح متوقّع ${money((+s.stock_sell||0)-(+s.stock_value||0))}</div>`:''}</div>`;}
 function renderItemRows(){
   const tb=$('#itembody');if(!tb)return;const list=itemsData;
   tb.innerHTML=list.length?list.map(i=>{const st=itemStock(i),lowf=(+i.min||0)>0&&st<=+i.min;return `<tr>
     <td class="num" style="font-weight:700;color:var(--brand)">${esc(serialOf(i))}</td>
     <td><div style="font-weight:600">${esc(i.name)}</div>${i.unit?`<div style="font-size:11.5px;color:var(--muted)">${esc(i.unit)}</div>`:''}</td>
     <td>${i.category?`<span class="pill n">${esc(i.category)}</span>`:'—'}</td>
-    <td class="num" style="font-size:12.5px;color:var(--muted)">${i.avg_cost?moneyp(i.avg_cost):'—'}</td>
+    ${seeCost()?`<td class="num" style="font-size:12.5px;color:var(--muted)">${i.avg_cost?moneyp(i.avg_cost):'—'}</td>`:''}
     <td class="num"><b>${moneyp(i.sell)}</b></td>
     <td class="num">${st<=0?'<span class="pill r">٠</span>':(lowf?`<span class="pill w">${num(st)}</span>`:num(st))}</td>
-    <td class="num" style="font-size:12.5px">${i.cost_value?moneyp(i.cost_value):'—'}</td>
+    ${seeCost()?`<td class="num" style="font-size:12.5px">${i.cost_value?moneyp(i.cost_value):'—'}</td>`:''}
     <td class="num">${i.q30?num(i.q30):'<span style="color:var(--muted)">٠</span>'}</td>
     <td class="num" style="font-size:12px;color:var(--muted)">${esc(i.last_sold||'—')}</td>
     <td><div class="act"><button class="ib" onclick="itemCard('${i.id}')" title="كارت الصنف">${icon('history')}</button><button class="ib" onclick="itemEdit('${i.id}')" title="تعديل">${icon('edit')}</button><button class="ib dng" onclick="itemDel('${i.id}')" title="حذف">${icon('trash')}</button></div></td>
@@ -635,7 +638,7 @@ function vItems(v){
   <div class="sbar" style="flex-wrap:wrap;gap:8px">
     <div class="search" style="min-width:230px;flex:1">${icon('search')}<input id="q" placeholder="بحث بالاسم أو الباركود أو المسلسل… (ذكي ومرن)" value="${esc(itemQ)}"></div>
     <label class="fld" style="margin:0"><span style="display:none">فرز</span>
-      <select id="isort" title="الترتيب" style="min-width:170px">${ITEM_SORTOPTS.map(o=>`<option value="${o[0]}" ${itemSort===o[0]?'selected':''}>⇅ ${o[1]}</option>`).join('')}</select></label>
+      <select id="isort" title="الترتيب" style="min-width:170px">${ITEM_SORTOPTS.filter(o=>o[0]!=='costval'||seeCost()).map(o=>`<option value="${o[0]}" ${itemSort===o[0]?'selected':''}>⇅ ${o[1]}</option>`).join('')}</select></label>
     <select id="icat" title="التصنيف" style="width:auto;min-width:130px"><option value="">كل التصنيفات</option>${ITEM_CATS.map(c=>`<option ${itemCat===c?'selected':''}>${c}</option>`).join('')}</select>
     <button class="btn pri" onclick="itemEdit()">${icon('plus')} صنف جديد</button>
   </div>
@@ -656,7 +659,7 @@ function vItems(v){
     </div>
   </div>
   <div class="card"><div class="tbl-wrap"><table class="tbl">
-    <thead><tr><th>مسلسل</th><th>الصنف</th><th>التصنيف</th><th>تكلفة</th><th>بيع</th><th>المتاح</th><th>قيمة (تكلفة)</th><th>مبيعات ٣٠ي</th><th>آخر بيع</th><th></th></tr></thead>
+    <thead><tr><th>مسلسل</th><th>الصنف</th><th>التصنيف</th>${seeCost()?'<th>تكلفة</th>':''}<th>بيع</th><th>المتاح</th>${seeCost()?'<th>قيمة (تكلفة)</th>':''}<th>مبيعات ٣٠ي</th><th>آخر بيع</th><th></th></tr></thead>
     <tbody id="itembody"></tbody>
   </table></div></div>
   <p style="color:var(--muted);font-size:12px;margin-top:10px">بحث ذكي + فرز وفلاتر مرنة · التكلفة ومبيعات ٣٠ يوم وآخر بيع من بيانات الاستهلاك · حتى ٣٠٠ نتيجة</p>`;
@@ -681,7 +684,7 @@ function itemEdit(id){
     </div>
     <label class="fld"><span>الباركود</span><input id="f_bc" value="${esc(it.barcode||'')}" dir="ltr" inputmode="numeric"></label>
     <div class="row">
-      <label class="fld"><span>سعر الشراء</span><input id="f_buy" type="number" step="0.01" value="${it.buy||''}" inputmode="decimal"></label>
+      ${seeCost()?`<label class="fld"><span>سعر الشراء</span><input id="f_buy" type="number" step="0.01" value="${it.buy||''}" inputmode="decimal"></label>`:''}
       <label class="fld"><span>سعر البيع *</span><input id="f_sell" type="number" step="0.01" value="${it.sell||''}" inputmode="decimal"></label>
     </div>
     <div class="row">
@@ -694,7 +697,8 @@ function itemEdit(id){
     </div>
   `,id?'حفظ':'إضافة',()=>{
     const name=fval('f_name');if(!name)return toast('اكتب اسم الصنف','err');
-    const d={name,category:fval('f_cat'),unit:fval('f_unit'),barcode:fval('f_bc'),buy:fnum('f_buy'),sell:fnum('f_sell'),stock:fnum('f_stock'),min:fnum('f_min'),expiry:fval('f_exp'),vendor:fval('f_vend')};
+    const d={name,category:fval('f_cat'),unit:fval('f_unit'),barcode:fval('f_bc'),sell:fnum('f_sell'),stock:fnum('f_stock'),min:fnum('f_min'),expiry:fval('f_exp'),vendor:fval('f_vend')};
+    if(seeCost())d.buy=fnum('f_buy'); // اللي مابيشوفش التكلفة مابيلمسش سعر الشرا
     if(id)patch('items',id,d);else{d.created=Date.now();save('items',uid('it'),d)}
     closeModal();toast('تم الحفظ','ok');
   });
@@ -1318,7 +1322,7 @@ function psSelBarHtml(){
   const cost=sel.reduce((s,r)=>s+psCost(r)*(+r.suggest||1),0);
   const vends=new Set(sel.filter(r=>r.last_vendor).map(r=>r.last_vendor));const noV=sel.filter(r=>!r.last_vendor).length;
   return `<div class="card" style="margin-bottom:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-color:var(--brand)">
-    <b>${icon('chk')} محدد ${num(sel.length)} صنف</b><span style="color:var(--muted);font-size:12.5px">تكلفة تقديرية ${moneyp(Math.round(cost))}</span>
+    <b>${icon('chk')} محدد ${num(sel.length)} صنف</b>${seeCost()?`<span style="color:var(--muted);font-size:12.5px">تكلفة تقديرية ${moneyp(Math.round(cost))}</span>`:''}
     <div class="sp" style="flex:1"></div>
     <button class="btn pri sm" onclick="psToPO()">${icon('cart')} أمر / فاتورة شراء بالمختار</button>
     ${vends.size>1||(vends.size===1&&noV)?`<button class="btn sm" onclick="psSplitByVendor()">${icon('truck')} أوامر شراء حسب المورد (${num(vends.size)})</button>`:''}
@@ -1353,8 +1357,8 @@ function psSplitByVendor(){
   if(!G.length)return toast('الأصناف المختارة ملهاش مورد معروف — استخدم «أمر / فاتورة شراء بالمختار»','err');
   modal('أوامر شراء حسب المورد',`
     <p style="color:var(--muted);font-size:12.5px;margin:0 0 10px">هيتعمل أمر شراء <b>مسودة</b> لكل مورد (حسب آخر فاتورة شرا للصنف) بالكمية المقترحة وآخر تكلفة. تقدر تراجع كل أمر وتعدّله وتحوّله لفاتورة على Genius من «أوامر الشراء».</p>
-    <div class="tbl-wrap" style="max-height:44vh;overflow:auto"><table class="tbl"><thead><tr><th>المورد</th><th class="num">أصناف</th><th class="num">تكلفة تقديرية</th></tr></thead><tbody>
-    ${G.map(g=>`<tr><td style="font-weight:600">${esc(g.v.name)}</td><td class="num">${num(g.rows.length)}</td><td class="num">${moneyp(Math.round(g.rows.reduce((s,r)=>s+psCost(r)*(+r.suggest||1),0)))}</td></tr>`).join('')}
+    <div class="tbl-wrap" style="max-height:44vh;overflow:auto"><table class="tbl"><thead><tr><th>المورد</th><th class="num">أصناف</th>${seeCost()?'<th class="num">تكلفة تقديرية</th>':''}</tr></thead><tbody>
+    ${G.map(g=>`<tr><td style="font-weight:600">${esc(g.v.name)}</td><td class="num">${num(g.rows.length)}</td>${seeCost()?`<td class="num">${moneyp(Math.round(g.rows.reduce((s,r)=>s+psCost(r)*(+r.suggest||1),0)))}</td>`:''}</tr>`).join('')}
     ${manual.length?`<tr><td style="color:var(--muted)">من غير مورد معروف ← هيتضافوا لأمر الشراء الحالي</td><td class="num">${num(manual.length)}</td><td></td></tr>`:''}
     </tbody></table></div>`,`إنشاء ${num(G.length)} أمر شراء`,()=>psSplitRun(G,manual),'lg');
 }
@@ -1416,12 +1420,12 @@ function renderPurchSuggest(){
     <div class="kpi"><div class="t">⭐ حيوية ناقصة</div><div class="v" style="color:var(--danger)">${num(nVital)}</div></div>
     <div class="kpi"><div class="t">🔴 حرجة ≤٧ي</div><div class="v">${num(nCrit)}</div></div>
     <div class="kpi"><div class="t">خلصت (رصيد ٠)</div><div class="v">${num(nOut)}</div></div>
-    <div class="kpi"><div class="t">${icon('cash')} تكلفة المقترح</div><div class="v">${money(Math.round(estCost))}</div><div class="s">بآخر تكلفة</div></div>
+    ${seeCost()?`<div class="kpi"><div class="t">${icon('cash')} تكلفة المقترح</div><div class="v">${money(Math.round(estCost))}</div><div class="s">بآخر تكلفة</div></div>`:''}
     <div class="kpi"><div class="t">${icon('chk')} محدد</div><div class="v" id="psSelKpi">${num(purchSel.size)}</div></div>
   </div>`;
   const nSelView=view.filter(r=>purchSel.has(r.id)).length;
   const body=kpis+`<div class="card"><div class="tbl-wrap"><table class="tbl">
-    <thead><tr><th style="width:30px"><input type="checkbox" id="psAll" title="تحديد كل المعروض بالفلتر (${num(view.length)})" ${view.length&&nSelView===view.length?'checked':''} onchange="psToggleAll(this.checked)" style="width:17px;height:17px"></th><th></th><th>الصنف</th><th>المتاح</th><th>معدل الشهر</th><th>معدل الأسبوع</th><th>يكفي</th><th>آخر بيع</th><th>آخر تكلفة</th><th>المورد (آخر شراء)</th><th>المقترح</th><th></th></tr></thead>
+    <thead><tr><th style="width:30px"><input type="checkbox" id="psAll" title="تحديد كل المعروض بالفلتر (${num(view.length)})" ${view.length&&nSelView===view.length?'checked':''} onchange="psToggleAll(this.checked)" style="width:17px;height:17px"></th><th></th><th>الصنف</th><th>المتاح</th><th>معدل الشهر</th><th>معدل الأسبوع</th><th>يكفي</th><th>آخر بيع</th><th>${seeCost()?'آخر تكلفة':'السعر'}</th><th>المورد (آخر شراء)</th><th>المقترح</th><th></th></tr></thead>
     <tbody>${shown.length?shown.map(r=>{const dc=r.days_cover==null?null:+r.days_cover;const urgent=dc!=null&&dc<=7;const soon=dc!=null&&dc<=21;const it=itmNum(r.id);const nm=(r.name||'').replace(/'/g,'');const c=psCost(r);return `<tr${r.vital?' style="background:color-mix(in srgb,var(--danger) 5%,transparent)"':''}>
       <td><input type="checkbox" ${purchSel.has(r.id)?'checked':''} onchange="psToggle('${esc(r.id)}',this.checked)" style="width:17px;height:17px"></td>
       <td style="width:28px"><span title="حيوي" style="cursor:pointer;font-size:15px;opacity:${r.vital?1:.25}" onclick="toggleVital('${esc(r.id)}',${r.vital_src==='manual'?'false':'true'})">⭐</span></td>
@@ -3163,58 +3167,134 @@ function permLabels(p){
   if(!p||!p.length)return '—';
   return p.map(k=>{const r=ROUTES.find(x=>x.k===k);return r?r.t:k}).join('، ');
 }
+/* الشاشات متجمّعة بأقسام القايمة (للأدوار) */
+function permGroups(){const g=[];let cur=null;ROUTES.forEach(r=>{if(r.sec||!cur){cur={sec:r.sec||'',items:[]};g.push(cur);}if(!r.owner)cur.items.push(r);});return g.filter(x=>x.items.length);}
+function roleById(id){const R=MZ.roles&&MZ.roles.roles||[];return R.find(r=>r.id===id)||null;}
+function roleTag(u){
+  if(u.owner)return '<span class="pill g">المالك</span>';
+  if(u.role==='custom')return '<span class="pill w" title="من قبل الأدوار — اختار له دور">مخصص</span>';
+  return `<span class="pill n">${esc(u.roleName||u.role)}</span>`;
+}
 function vUsr(v){
-  const us=MZ.users||[];
+  if(!MZ.roles){MZ.loadRoles().then(()=>{if(route==='usr')render();});}
+  const us=MZ.users||[];const nCustom=us.filter(u=>!u.owner&&u.role==='custom').length;
   v.innerHTML=`
-  <div class="sbar"><div class="sp" style="flex:1"></div><button class="btn pri" onclick="usrEdit(null)">${icon('plus')} مستخدم جديد</button></div>
+  <div class="sbar"><div class="sp" style="flex:1"></div><button class="btn" onclick="go('roles')">${icon('users')} الأدوار</button><button class="btn pri" onclick="usrEdit(null)">${icon('plus')} مستخدم جديد</button></div>
+  ${nCustom?`<div class="card" style="border-color:var(--warn,#d9a400);margin-bottom:12px;font-size:13px">${icon('warn')} فيه ${num(nCustom)} مستخدم «مخصص» من قبل الأدوار، وكل واحد فيهم لسه على الشاشات القديمة بتاعته. افتح كل واحد واختار له دور.</div>`:''}
   <div class="card"><div class="tbl-wrap"><table class="tbl">
-    <thead><tr><th>الاسم</th><th>اسم الدخول</th><th>الصلاحية</th><th>الشاشات المسموحة</th><th>الحالة</th><th></th></tr></thead>
+    <thead><tr><th>الاسم</th><th>اسم الدخول</th><th>الدور</th><th>الشاشات المسموحة</th><th>التكلفة</th><th>الحالة</th><th></th></tr></thead>
     <tbody>${us.length?us.map(u=>`<tr>
       <td style="font-weight:600">${esc(u.name)}</td>
       <td class="num" dir="ltr" style="text-align:right">${esc(u.username)}</td>
-      <td>${u.owner?'<span class="pill g">مدير</span>':'<span class="pill n">كاشير</span>'}</td>
+      <td>${roleTag(u)}</td>
       <td style="color:var(--muted);font-size:12.5px;max-width:340px">${u.owner?'كل الشاشات':esc(permLabels(u.perms))}</td>
+      <td>${u.owner||u.cost?'<span class="pill g">بيشوفها</span>':'<span class="pill n">مخفية</span>'}</td>
       <td>${u.disabled?'<span class="pill r">معطّل</span>':'<span class="pill g">نشط</span>'}</td>
       <td style="white-space:nowrap;text-align:left">
         <button class="ic-btn" title="تعديل" onclick='usrEdit(${esc(JSON.stringify(u)).replace(/'/g,"&#39;")})'>${icon('edit')}</button>
         ${u.id===ME.id?'':`<button class="ic-btn" title="حذف" onclick="usrDel('${u.id}','${esc(u.name).replace(/['"\\]/g,"")}')">${icon('trash')}</button>`}
-      </td></tr>`).join(''):`<tr><td colspan=6><div class="empty">—</div></td></tr>`}</tbody>
+      </td></tr>`).join(''):`<tr><td colspan=7><div class="empty">—</div></td></tr>`}</tbody>
   </table></div></div>
-  <p style="color:var(--muted);font-size:13px;margin-top:12px">المدير يرى كل الشاشات. الكاشير يرى الشاشات المسموحة له فقط. التعديلات كلها بتتسجّل في «سجل التعديلات».</p>`;
+  <p style="color:var(--muted);font-size:13px;margin-top:12px">كل مستخدم على دور، والدور بيحدد الشاشات اللي يفتحها وهل يشوف التكلفة والربح. المالك بيشوف كل حاجة. التعديلات كلها بتتسجّل في «سجل التعديلات».</p>`;
+}
+function usrRoleInfo(rid,perms){
+  const box=document.getElementById('f_role_info');if(!box)return;
+  if(rid==='owner'){box.innerHTML='<div style="color:var(--muted);font-size:12.5px">المالك بيشوف كل الشاشات، وبيضيف المستخدمين ويعدّل الأدوار.</div>';return;}
+  if(rid==='custom'){
+    const pp=perms||[];
+    box.innerHTML=`<div style="font-weight:600;margin:4px 0 6px">الشاشات المسموحة (مخصص)</div><div class="pgrid">${PERM_SCREENS.map(s=>`<label class="pchk"><input type="checkbox" class="f_perm" value="${s.k}" ${pp.indexOf(s.k)>=0?'checked':''}><span>${esc(s.t)}</span></label>`).join('')}</div>
+      <div style="color:var(--muted);font-size:12px;margin-top:6px">الأحسن تختار دور بدل «مخصص»، عشان أي تعديل بعد كده يتعمل مرة واحدة للدور كله.</div>`;
+    return;
+  }
+  const r=roleById(rid);
+  box.innerHTML=r?`<div style="font-size:12.5px;color:var(--muted);line-height:1.9"><b style="color:var(--ink)">الشاشات:</b> ${esc(permLabels(r.perms))}<br><b style="color:var(--ink)">التكلفة والربح:</b> ${r.cost?'بيشوفها':'مخفية'}</div>`:'';
 }
 function usrEdit(u){
-  const isNew=!u; u=u||{perms:['pos','items','invoices']};
-  const owner=!!u.owner;
-  const checks=PERM_SCREENS.map(s=>`<label class="pchk"><input type="checkbox" class="f_perm" value="${s.k}" ${(u.perms||[]).indexOf(s.k)>=0?'checked':''} ${owner?'disabled':''}><span>${s.t}</span></label>`).join('');
+  if(!MZ.roles){MZ.loadRoles().then(()=>usrEdit(u));return;}
+  const isNew=!u; u=u||{role:'cashier',perms:[]};
+  const R=MZ.roles.roles||[];
+  const cur=u.owner?'owner':(u.role||'cashier');
+  const opts=R.map(r=>`<option value="${esc(r.id)}" ${cur===r.id?'selected':''}>${esc(r.name)}</option>`).join('')
+    +(cur==='custom'?`<option value="custom" selected>مخصص (قديم)</option>`:`<option value="custom">مخصص</option>`)
+    +`<option value="owner" ${cur==='owner'?'selected':''}>المالك</option>`;
   modal(isNew?'مستخدم جديد':'تعديل مستخدم',`
     <label class="fld"><span>الاسم الظاهر *</span><input id="f_name" value="${isNew?'':esc(u.name)}"></label>
     <div class="row">
       <label class="fld"><span>اسم الدخول *</span><input id="f_user" dir="ltr" autocapitalize="none" placeholder="بالإنجليزية" value="${isNew?'':esc(u.username)}" ${isNew?'':'readonly style="opacity:.6"'}></label>
-      <label class="fld"><span>الصلاحية</span><select id="f_role" onchange="usrRoleChg(this.value)"><option value="cashier" ${owner?'':'selected'}>كاشير</option><option value="owner" ${owner?'selected':''}>مدير</option></select></label>
+      <label class="fld"><span>الدور</span><select id="f_role" onchange="usrRoleInfo(this.value,${esc(JSON.stringify(u.perms||[]))})" ${u.owner&&!isNew?'disabled':''}>${opts}</select></label>
     </div>
     <label class="fld"><span>كلمة المرور ${isNew?'* (6 أحرف على الأقل)':'(اتركها فاضية لعدم التغيير)'}</span><input id="f_pass" dir="ltr" placeholder="${isNew?'':'••••••'}"></label>
-    <div id="f_perms_box" style="${owner?'display:none':''}">
-      <div style="font-weight:600;margin:4px 0 6px">الشاشات المسموحة للكاشير</div>
-      <div class="pgrid">${checks}</div>
-    </div>
+    <div id="f_role_info"></div>
   `,isNew?'إضافة':'حفظ',async()=>{
     const name=fval('f_name'),username=fval('f_user'),password=fval('f_pass'),role=fval('f_role');
     const perms=[...document.querySelectorAll('.f_perm:checked')].map(c=>c.value);
     if(!name)return toast('أكمل الاسم','err');
+    if(role==='custom'&&!perms.length)return toast('اختار شاشة واحدة على الأقل','err');
     if(isNew){
       if(!username)return toast('أكمل اسم الدخول','err');
       if(password.length<6)return toast('كلمة المرور قصيرة','err');
-      try{await MZ.post('/api/users',{name,username,password,role,perms});await MZ.loadUsers();closeModal();toast('تمت الإضافة','ok');render()}
+      try{await MZ.post('/api/users',{name,username,password,role,perms});await Promise.all([MZ.loadUsers(),MZ.loadRoles()]);closeModal();toast('تمت الإضافة','ok');render()}
       catch(e){toast(e.message||'تعذّر الإضافة','err')}
     }else{
-      const body={name,role,perms};
+      const body={name};
+      if(!u.owner){body.role=role;if(role==='custom')body.perms=perms;}
       if(password){if(password.length<6)return toast('كلمة المرور قصيرة','err');body.password=password;}
-      try{await MZ.patch('/api/users/'+u.id,body);await MZ.loadUsers();closeModal();toast('تم الحفظ','ok');render()}
+      try{await MZ.patch('/api/users/'+u.id,body);await Promise.all([MZ.loadUsers(),MZ.loadRoles()]);closeModal();toast('تم الحفظ','ok');render()}
       catch(e){toast(e.message||'تعذّر الحفظ','err')}
     }
   },'lg');
+  usrRoleInfo(cur,u.perms||[]);
 }
-function usrRoleChg(r){const b=document.getElementById('f_perms_box');if(b)b.style.display=r==='owner'?'none':'';}
+
+/* ---------- الأدوار والصلاحيات (للمالك) ---------- */
+function vRoles(v){
+  if(!MZ.roles){v.innerHTML='<div class="empty">بحمّل…</div>';MZ.loadRoles().then(()=>{if(route==='roles')render();});return;}
+  const R=MZ.roles.roles||[], nc=MZ.roles.custom||0;
+  v.innerHTML=`
+  <div class="sbar"><div class="sp" style="flex:1"></div><button class="btn" onclick="go('usr')">${icon('shield')} المستخدمين</button><button class="btn pri" onclick="roleEdit(null)">${icon('plus')} دور جديد</button></div>
+  ${nc?`<div class="card" style="border-color:var(--warn,#d9a400);margin-bottom:12px;font-size:13px">${icon('warn')} فيه ${num(nc)} مستخدم «مخصص» من قبل الأدوار. افتح «المستخدمين» واختار لكل واحد دور.</div>`:''}
+  <div class="card"><div class="tbl-wrap"><table class="tbl">
+    <thead><tr><th>الدور</th><th>الشاشات</th><th>التكلفة والربح</th><th>المستخدمين</th><th></th></tr></thead>
+    <tbody>${R.length?R.map(r=>`<tr>
+      <td style="font-weight:700">${esc(r.name)}</td>
+      <td style="color:var(--muted);font-size:12.5px;max-width:420px">${esc(permLabels(r.perms))}</td>
+      <td>${r.cost?'<span class="pill g">بيشوفها</span>':'<span class="pill n">مخفية</span>'}</td>
+      <td class="num">${num(r.users)}</td>
+      <td style="white-space:nowrap;text-align:left">
+        <button class="ic-btn" title="تعديل" onclick="roleEdit('${esc(r.id)}')">${icon('edit')}</button>
+        <button class="ic-btn" title="حذف" onclick="roleDel('${esc(r.id)}')">${icon('trash')}</button>
+      </td></tr>`).join(''):`<tr><td colspan=5><div class="empty">مفيش أدوار</div></td></tr>`}</tbody>
+  </table></div></div>
+  <p style="color:var(--muted);font-size:13px;margin-top:12px">أي تعديل في الدور بيمشي على كل المستخدمين اللي عليه على طول. الشاشات بتتقفل من السيرفر نفسه، مش بس بتستخبى من القايمة. المالك بيشوف كل حاجة دايمًا.</p>`;
+}
+function roleEdit(id){
+  const r=id?roleById(id):{name:'',perms:[],cost:false};if(!r)return;
+  const groups=permGroups().map(g=>`<div style="margin:10px 0 4px;font-weight:700;font-size:12.5px;color:var(--muted)">${esc(g.sec||'الرئيسية')}</div>
+    <div class="pgrid">${g.items.map(s=>`<label class="pchk"><input type="checkbox" class="f_rperm" value="${s.k}" ${r.perms.indexOf(s.k)>=0?'checked':''}><span>${esc(s.t)}</span></label>`).join('')}</div>`).join('');
+  modal(id?'تعديل دور':'دور جديد',`
+    <label class="fld"><span>اسم الدور *</span><input id="f_rname" value="${esc(r.name)}" placeholder="مثلاً: صيدلي ليلي"></label>
+    <label class="pchk" style="margin:4px 0 8px"><input type="checkbox" id="f_rcost" ${r.cost?'checked':''}><span>يشوف سعر التكلفة والأرباح</span></label>
+    <div style="color:var(--muted);font-size:12px;margin-bottom:4px">«المحاسبة والأرباح» و«الحسابات الختامية» أرقامها كلها تكلفة وربح، فمش هتفيد من غير الاختيار ده.</div>
+    <div style="display:flex;gap:6px;margin-top:8px"><button type="button" class="btn sm" onclick="document.querySelectorAll('.f_rperm').forEach(c=>c.checked=true)">كل الشاشات</button><button type="button" class="btn sm" onclick="document.querySelectorAll('.f_rperm').forEach(c=>c.checked=false)">ولا شاشة</button></div>
+    ${groups}
+  `,id?'حفظ':'إضافة',async()=>{
+    const name=fval('f_rname'),cost=document.getElementById('f_rcost').checked,perms=[...document.querySelectorAll('.f_rperm:checked')].map(c=>c.value);
+    if(!name)return toast('اكتب اسم الدور','err');
+    if(!perms.length)return toast('اختار شاشة واحدة على الأقل','err');
+    try{
+      if(id)await MZ.patch('/api/roles/'+id,{name,perms,cost});else await MZ.post('/api/roles',{name,perms,cost});
+      await Promise.all([MZ.loadRoles(),MZ.loadUsers()]);closeModal();toast('تم الحفظ','ok');render();
+    }catch(e){toast(e.message||'تعذّر الحفظ','err')}
+  },'lg');
+}
+function roleDel(id){
+  const r=roleById(id);if(!r)return;
+  if(r.users)return toast(`فيه ${r.users} مستخدم على «${r.name}». انقلهم لدور تاني الأول.`,'err');
+  confirmDel('حذف الدور «'+r.name+'»؟',async()=>{
+    try{await MZ.del('/api/roles/'+id);await MZ.loadRoles();toast('تم الحذف','ok');render()}
+    catch(e){toast(e.message||'تعذّر الحذف','err')}
+  });
+}
 function usrDel(id,name){
   confirmDel('حذف المستخدم «'+name+'»؟ لا يمكن التراجع.',async()=>{
     try{await MZ.del('/api/users/'+id);await MZ.loadUsers();toast('تم الحذف','ok');render()}
@@ -3235,7 +3315,7 @@ function loadAudit(force){
     if(my!==auditReq)return;auditData=Array.isArray(j)?j:[];if(route==='audit')renderAudit();
   }).catch(()=>{if(my===auditReq){auditData=[];renderAudit();}});
 }
-const AUD_LBL={login:'دخول','user.add':'إضافة مستخدم','user.edit':'تعديل مستخدم','user.del':'حذف مستخدم',write:'تعديل بيانات'};
+const AUD_LBL={login:'دخول','user.add':'إضافة مستخدم','user.edit':'تعديل مستخدم','user.del':'حذف مستخدم','role.add':'دور جديد','role.edit':'تعديل دور','role.del':'حذف دور',write:'تعديل بيانات'};
 function fmtDT(ms){try{const d=new Date(ms);return d.toLocaleString('ar-EG',{year:'2-digit',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})}catch(e){return ''}}
 function renderAudit(){
   const b=document.getElementById('auditBody');if(!b)return;
@@ -3256,7 +3336,7 @@ function renderAudit(){
     USER=await window.claude.use('user');
     DB=await window.claude.use('db');
     ME=await USER.me();ME.owner=await USER.isOwner();
-    ME.perms=(window.MZ.me&&window.MZ.me.perms)||[];ME.role=(window.MZ.me&&window.MZ.me.role)||'cashier';
+    ME.perms=(window.MZ.me&&window.MZ.me.perms)||[];ME.role=(window.MZ.me&&window.MZ.me.role)||'';ME.roleName=(window.MZ.me&&window.MZ.me.roleName)||'';ME.cost=ME.owner||!!(window.MZ.me&&window.MZ.me.cost);
     COLS.forEach(subscribe);
     render();
     setInterval(()=>{const d=$('#netdot');if(d){d.className='dot'+(MZ.online===false?' off':'');d.title=MZ.online===false?'غير متصل':'متصل'}},2000);

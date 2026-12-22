@@ -151,6 +151,8 @@ async function migrate() {
       [hashPw(rp), ru]);
     console.log('[erp] owner password reset:', ru, 'rows:', r.rowCount);
   }
+  // لو الأدوار ماتعملتش لأي سبب، البرنامج يفضل شغال والمستخدمين على شاشاتهم القديمة (access بيرجع للـ perms)
+  try { await migrateRoles(); } catch (e) { console.error('[erp] roles migration failed (users keep their old screens):', e.message); }
   ready = true;
 }
 const migrating = migrate().catch(e => { migrateErr = e; console.error('[erp] migrate failed (ERP disabled, delivery unaffected):', e.message); });
@@ -166,11 +168,16 @@ async function userByToken(tok) {
   return rows[0];
 }
 async function auth(req, res, next) {
-  try {
-    const u = await userByToken(cookies(req)[COOKIE]);
-    if (!u) return res.status(401).json({ error: 'unauthenticated' });
-    req.user = u; next();
-  } catch (e) { res.status(503).json({ error: 'db' }); }
+  let u;
+  try { u = await userByToken(cookies(req)[COOKIE]); } catch (e) { return res.status(503).json({ error: 'db' }); }
+  if (!u) return res.status(401).json({ error: 'unauthenticated' });
+  req.user = u;
+  // صلاحية الشاشة بتتشيك هنا في السيرفر نفسه، مش بس بإخفاء الزرار (ROUTE_PERMS تحت)
+  const path = req.route && req.route.path, need = path && ROUTE_PERMS[path];
+  if (need && !can(u, need)) return res.status(403).json({ error: 'مش مسموح لك بالشاشة دي', code: 'forbidden' });
+  // الأدوار اللي مش بتشوف التكلفة: نشيل التكلفة والربح من أي رد
+  if (!access(u).cost && !NO_STRIP.has(path)) { const j = res.json.bind(res); res.json = body => j(stripCost(body)); }
+  next();
 }
 const base = req => req.baseUrl || '/erp';
 
@@ -249,13 +256,15 @@ app.post('/api/logout', async (req, res) => {
   res.json({ ok: true });
 });
 
-app.get('/api/me', auth, (req, res) =>
-  res.json({ id: req.user.id, name: req.user.name, username: req.user.username, role: req.user.role, owner: req.user.owner, perms: userPerms(req.user) }));
+app.get('/api/me', auth, (req, res) => {
+  const a = access(req.user);
+  res.json({ id: req.user.id, name: req.user.name, username: req.user.username, role: a.role, roleName: a.name, owner: req.user.owner, perms: a.perms, cost: a.cost, pv: permVer(req.user) });
+});
 
 app.get('/api/users', auth, async (req, res) => {
   if (!req.user.owner) return res.status(403).json({ error: 'للمالك فقط' });
   const { rows } = await pool.query('SELECT id,name,username,role,owner,disabled,perms,created_at FROM users ORDER BY created_at');
-  res.json(rows.map(r => ({ id: r.id, name: r.name, username: r.username, role: r.role, owner: r.owner, disabled: r.disabled, perms: userPerms(r), created_at: Number(r.created_at) || 0 })));
+  res.json(rows.map(r => { const a = access(r); return { id: r.id, name: r.name, username: r.username, role: a.role, roleName: a.name, owner: r.owner, disabled: r.disabled, perms: a.perms, cost: a.cost, created_at: Number(r.created_at) || 0 }; }));
 });
 
 app.get('/api/sync', auth, async (req, res) => {
@@ -264,7 +273,9 @@ app.get('/api/sync', auth, async (req, res) => {
   const { rows } = await pool.query(
     "SELECT col,id,data,deleted,seq FROM docs WHERE seq>$1 AND col NOT IN ('sales','items','customers','istats','attendance','gpur','fin_daily','sret','pret','vled','cled','cheques','gcash','gdrawers','gacct','gshifts','po','vital','gtreasury','gexpcats','gsalaries','gcashout') ORDER BY seq LIMIT 20000", [since]);
   let seq = since;
-  const docs = rows.map(r => { if (r.seq > seq) seq = Number(r.seq); return r.deleted ? { c: r.col, i: r.id, x: true } : { c: r.col, i: r.id, d: r.data }; });
+  const okCol = c => !READ_PERMS[c] || can(req.user, READ_PERMS[c]); // المجموعات اللي مش من شاشاته مابتوصلّوش
+  const docs = [];
+  for (const r of rows) { if (r.seq > seq) seq = Number(r.seq); if (okCol(r.col)) docs.push(r.deleted ? { c: r.col, i: r.id, x: true } : { c: r.col, i: r.id, d: r.data }); }
   // تقديم المؤشر لتخطّي مستندات الفواتير المستبعَدة (طالما مفيش صفحة ممتلئة)
   if (rows.length < 20000) {
     const mx = await pool.query('SELECT COALESCE(MAX(seq),$1) m FROM docs WHERE seq>$1', [since]);
@@ -273,12 +284,109 @@ app.get('/api/sync', auth, async (req, res) => {
   res.json({ full: since === 0, docs, seq });
 });
 
-/* صلاحيات الشاشات + سجل التعديلات */
-const PERM_KEYS = ['dash', 'pos', 'invoices', 'delivery', 'items', 'stockcard', 'purch', 'returns', 'fin', 'report', 'accounts', 'statements', 'cheques', 'cust', 'vend', 'cash', 'shifts', 'finance', 'emp', 'usr', 'audit'];
-function userPerms(u) {
-  if (u.owner) return PERM_KEYS.slice();
-  if (Array.isArray(u.perms)) return u.perms.filter(k => PERM_KEYS.includes(k));
-  return ['dash', 'pos', 'items', 'invoices']; // افتراضي للكاشير القديم
+/* ---------- الأدوار والصلاحيات ----------
+   كل مستخدم (غير المالك) على دور. الدور = الشاشات المسموحة + هل يشوف التكلفة والربح.
+   الأدوار الجاهزة بتتعمل مرة واحدة، والمالك يقدر يعدّلها أو يزوّد أدوار من شاشة «الأدوار».
+   «مخصص» = مستخدم قديم من قبل الأدوار: بيفضل على شاشاته اللي كانت متحددة له لحد ما المالك يختار له دور. */
+const PERM_KEYS = ['dash', 'pos', 'invoices', 'delivery', 'items', 'stockcard', 'purch', 'returns', 'fin', 'accounts', 'reports', 'report', 'statements', 'cheques', 'cust', 'vend', 'cash', 'shifts', 'finance', 'emp', 'usr', 'audit'];
+const OWNER_KEYS = ['usr', 'audit'];                       // للمالك بس، مش بتتدي لأي دور
+const SCREEN_KEYS = PERM_KEYS.filter(k => !OWNER_KEYS.includes(k));
+const LEGACY_PERMS = ['dash', 'pos', 'items', 'invoices']; // اللي كان الكاشير القديم بيشوفه لو ماتحددلوش شاشات
+const ROLE_PRESETS = [
+  { id: 'manager', name: 'مدير', cost: true, perms: SCREEN_KEYS },
+  { id: 'accountant', name: 'محاسب', cost: true, perms: ['dash', 'invoices', 'purch', 'returns', 'fin', 'accounts', 'reports', 'report', 'statements', 'cheques', 'cust', 'vend', 'cash', 'shifts', 'finance'] },
+  { id: 'pharmacist', name: 'صيدلي', cost: false, perms: ['pos', 'invoices', 'delivery', 'items', 'stockcard', 'purch', 'returns', 'cust'] },
+  { id: 'cashier', name: 'كاشير', cost: false, perms: ['pos', 'invoices', 'delivery', 'items', 'cust'] },
+  { id: 'storekeeper', name: 'أمين مخزن', cost: false, perms: ['items', 'stockcard', 'purch', 'returns'] },
+  { id: 'purchasing', name: 'مسؤول مشتريات', cost: true, perms: ['items', 'stockcard', 'purch', 'returns', 'vend', 'statements'] },
+  { id: 'supervisor', name: 'مشرف وردية', cost: false, perms: ['dash', 'pos', 'invoices', 'delivery', 'items', 'cust', 'cash', 'shifts', 'emp'] },
+];
+const cleanKeys = p => Array.isArray(p) ? [...new Set(p.map(String).filter(k => SCREEN_KEYS.includes(k)))] : [];
+let ROLES = new Map();
+async function loadRoles() {
+  const { rows } = await pool.query(`SELECT id,name,perms,cost,builtin,sort FROM "${SCHEMA}".roles ORDER BY sort, name`);
+  ROLES = new Map(rows.map(r => [r.id, { id: r.id, name: r.name, perms: cleanKeys(r.perms), cost: !!r.cost, builtin: !!r.builtin, sort: r.sort }]));
+}
+async function migrateRoles() {
+  await pool.query(`CREATE TABLE IF NOT EXISTS "${SCHEMA}".erp_meta(k text PRIMARY KEY, v text);
+    CREATE TABLE IF NOT EXISTS "${SCHEMA}".roles (id text PRIMARY KEY, name text NOT NULL, perms jsonb NOT NULL DEFAULT '[]', cost boolean NOT NULL DEFAULT false,
+      builtin boolean NOT NULL DEFAULT false, sort int NOT NULL DEFAULT 100, updated_at bigint NOT NULL DEFAULT 0);`);
+  const done = (await pool.query(`SELECT 1 FROM "${SCHEMA}".erp_meta WHERE k='roles_v1'`)).rows[0];
+  if (!done) { // مرة واحدة بس: الأدوار الجاهزة + المستخدمين الحاليين يفضلوا على نفس شاشاتهم بالظبط
+    const c = await pool.connect();
+    try {
+      await c.query(`SET search_path TO "${SCHEMA}"`);
+      await c.query('BEGIN');
+      for (const [i, r] of ROLE_PRESETS.entries())
+        await c.query(`INSERT INTO "${SCHEMA}".roles(id,name,perms,cost,builtin,sort,updated_at) VALUES($1,$2,$3,$4,true,$5,$6) ON CONFLICT (id) DO NOTHING`,
+          [r.id, r.name, JSON.stringify(r.perms), r.cost, i + 1, now()]);
+      await c.query(`UPDATE "${SCHEMA}".users SET perms=$1 WHERE NOT owner AND perms IS NULL`, [JSON.stringify(LEGACY_PERMS)]);
+      const m = await c.query(`UPDATE "${SCHEMA}".users SET role='custom' WHERE NOT owner`);
+      await c.query(`INSERT INTO "${SCHEMA}".erp_meta(k,v) VALUES('roles_v1',$1)`, [String(now())]);
+      await c.query('COMMIT');
+      console.log('[erp] roles created; existing users kept as custom:', m.rowCount);
+    } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
+  }
+  await loadRoles();
+}
+/* صلاحيات المستخدم الفعلية: { role, name, perms, cost } */
+function access(u) {
+  if (!u) return { role: '', name: '', perms: [], cost: false };
+  if (u.owner) return { role: 'owner', name: 'المالك', perms: PERM_KEYS.slice(), cost: true };
+  const r = ROLES.get(u.role);
+  if (r) return { role: r.id, name: r.name, perms: r.perms.slice(), cost: r.cost };
+  return { role: 'custom', name: 'مخصص', perms: cleanKeys(Array.isArray(u.perms) ? u.perms : LEGACY_PERMS), cost: true };
+}
+function userPerms(u) { return access(u).perms; }
+const can = (u, keys) => { const p = access(u).perms; return keys.some(k => p.includes(k)); };
+// بصمة الصلاحيات: لو اتغيّرت، المتصفح بيرمي الكاش القديم ويحمّل من الأول
+const permVer = u => { const a = access(u); return crypto.createHash('sha1').update(JSON.stringify([a.role, a.perms, a.cost])).digest('hex').slice(0, 12); };
+
+/* كل API ← الشاشات اللي تكفي واحدة منها عشان يتفتح. أي API مش هنا = لأي حد داخل (زي /api/me). */
+const ROUTE_PERMS = {
+  '/api/sales-summary': ['dash'],
+  '/api/invoices': ['invoices'],
+  '/api/delivery-clients': ['delivery', 'cust'],
+  '/api/delivery-orders': ['delivery'], '/api/delivery-status': ['delivery'], '/api/drivers': ['delivery'], '/api/delivery-assign': ['delivery'],
+  '/api/items-search': ['pos', 'items', 'stockcard', 'purch', 'returns', 'invoices'],
+  '/api/items': ['items'],
+  '/api/items-sell': ['purch'], '/api/purchase-suggest': ['purch'], '/api/match-invoice': ['purch'], '/api/vital': ['purch'],
+  '/api/po': ['purch'], '/api/po/:id': ['purch'], '/api/purchases': ['purch'],
+  '/api/consumption': ['purch', 'items'], '/api/dead-stock': ['purch', 'items'],
+  '/api/financials': ['fin'],
+  '/api/report': ['report'],
+  '/api/cash-genius': ['cash', 'dash'],
+  '/api/expense-cats': ['finance'], '/api/cashout': ['finance'], '/api/salaries': ['finance'],
+  '/api/chart-of-accounts': ['accounts'], '/api/accounts': ['accounts'],
+  '/api/shifts': ['shifts'],
+  '/api/stock-card': ['stockcard', 'items'],
+  '/api/attendance': ['emp'], '/api/attendance-report': ['emp'], '/api/attendance-today': ['emp'],
+  '/api/returns': ['returns'],
+  '/api/statements': ['statements'],
+  '/api/cheques': ['cheques'],
+  '/api/stock-summary': ['items', 'dash'],
+  '/api/parties-summary': ['dash', 'cust', 'vend'],
+  '/api/customers': ['cust', 'pos', 'delivery', 'statements'],
+  '/api/customer-credit': ['pos'],
+  '/api/customer-report': ['cust', 'reports', 'statements'],
+  '/api/employee-report': ['emp', 'reports'],
+  '/api/rep/employees': ['reports', 'emp'], '/api/rep/customers': ['reports', 'cust'], '/api/rep/vendors': ['reports', 'vend'],
+  '/api/rep/expenses': ['reports', 'finance'], '/api/rep/treasury': ['reports', 'cash'],
+};
+/* الكتابة من الشاشات (/api/write): كل مجموعة ← الشاشات اللي بتكتب فيها. أي مجموعة تانية للمالك بس. */
+const WRITE_PERMS = {
+  sales: ['pos'], items: ['items', 'pos', 'purch'], purchases: ['purch'], vendors: ['vend', 'purch'], customers: ['cust', 'pos'],
+  cash: ['cash', 'pos', 'purch', 'cust', 'vend', 'statements'], employees: ['emp'], attendance: ['emp'],
+};
+/* القراءة من /api/sync: المجموعات دي بتوصل بس للي معاه شاشة من شاشاتها (الباقي زي الإعدادات لأي حد). */
+const READ_PERMS = { purchases: ['purch'], vendors: ['vend', 'purch', 'statements', 'dash'], cash: ['cash', 'dash', 'pos', 'statements'], employees: ['emp', 'shifts', 'finance'] };
+/* التكلفة والربح: بتتشال من الردود للأدوار اللي مابتشوفهاش */
+const COST_KEYS = new Set(['cost', 'avg_cost', 'buy', 'cost_value', 'last_cost', 'costval', 'profit', 'net_profit', 'gross', 'cogs', 'margin', 'inventory_cost', 'stock_value', 'equity', 'assets', 'hasProfit']);
+const NO_STRIP = new Set(['/api/me', '/api/users', '/api/users/:id', '/api/roles', '/api/roles/:id']);
+function stripCost(v) {
+  if (Array.isArray(v)) return v.map(stripCost);
+  if (v && typeof v === 'object' && v.constructor === Object) { const o = {}; for (const k of Object.keys(v)) if (!COST_KEYS.has(k)) o[k] = stripCost(v[k]); return o; }
+  return v;
 }
 async function logAudit(user, action, detail) {
   try {
@@ -322,12 +430,17 @@ app.get('/api/invoices', auth, async (req, res) => {
 app.post('/api/write', auth, async (req, res) => {
   const ops = Array.isArray(req.body.ops) ? req.body.ops : [];
   if (!ops.length) return res.json({ docs: [] });
+  if (!req.user.owner) { // كل مجموعة ليها الشاشات اللي بتكتب فيها
+    const bad = ops.find(o => { const w = WRITE_PERMS[String(o.c || '')]; return !w || !can(req.user, w); });
+    if (bad) return res.status(403).json({ error: 'مش مسموح لك تعدّل في دي', code: 'forbidden', col: String(bad.c || '') });
+  }
+  const noCost = !access(req.user).cost;
   const client = await pool.connect();
   const out = [];
   try {
     await client.query(`SET search_path TO "${SCHEMA}"`);
     await client.query('BEGIN');
-    for (const op of ops) {
+    for (let op of ops) {
       const c = String(op.c || ''), i = String(op.i || '');
       if (!c || !i) continue;
       if (op.op === 'delete') {
@@ -336,6 +449,13 @@ app.post('/api/write', auth, async (req, res) => {
         out.push({ c, i, x: true });
       } else {
         let data = op.d || {};
+        // اللي مابيشوفش التكلفة مابيعدّلهاش: سعر الشرا بيفضل زي ما هو، وتكلفة سطور البيع من الصنف نفسه
+        if (noCost && c === 'items') { data = { ...data }; for (const k of COST_KEYS) delete data[k]; if (op.op !== 'update') op = { ...op, op: 'update' }; }
+        if (noCost && c === 'sales' && Array.isArray(data.lines)) {
+          const ids = [...new Set(data.lines.map(l => l && l.item).filter(Boolean).map(String))];
+          const bm = {}; if (ids.length) (await client.query(`SELECT id, data->>'buy' AS buy FROM docs WHERE col='items' AND id = ANY($1)`, [ids])).rows.forEach(r => { bm[r.id] = +r.buy || 0; });
+          data = { ...data, lines: data.lines.map(l => (l && l.item ? { ...l, cost: bm[String(l.item)] || 0 } : l)) };
+        }
         if (op.op === 'update') {
           const cur = await client.query('SELECT data FROM docs WHERE col=$1 AND id=$2', [c, i]);
           data = mergeDoc(cur.rows[0] ? cur.rows[0].data : {}, data);
@@ -362,7 +482,8 @@ app.post('/api/write', auth, async (req, res) => {
   finally { client.release(); }
 });
 
-function cleanPerms(p) { return Array.isArray(p) ? [...new Set(p.filter(k => PERM_KEYS.includes(k)))] : null; }
+function cleanPerms(p) { return Array.isArray(p) ? cleanKeys(p) : null; }
+const validRole = r => r === 'owner' || r === 'custom' || ROLES.has(r);
 
 app.post('/api/users', auth, async (req, res) => {
   if (!req.user.owner) return res.status(403).json({ error: 'للمالك فقط' });
@@ -370,11 +491,13 @@ app.post('/api/users', auth, async (req, res) => {
   const u = String(username || '').trim().toLowerCase();
   if (!/^[a-z0-9_.-]{2,32}$/.test(u)) return res.status(400).json({ error: 'اسم مستخدم غير صالح' });
   if (!password || password.length < 6) return res.status(400).json({ error: 'كلمة المرور 6 أحرف على الأقل' });
-  const isOwner = role === 'owner';
-  const pj = isOwner ? null : cleanPerms(perms);
+  const r = String(role || 'cashier');
+  if (!validRole(r)) return res.status(400).json({ error: 'الدور ده مش موجود' });
+  const isOwner = r === 'owner';
+  const pj = r === 'custom' ? cleanPerms(perms) : null;
   try {
     await pool.query('INSERT INTO users(id,username,name,pass,role,owner,perms,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
-      [uidGen(), u, String(name || u), hashPw(password), isOwner ? 'owner' : (role || 'cashier'), isOwner, pj ? JSON.stringify(pj) : null, now()]);
+      [uidGen(), u, String(name || u), hashPw(password), r, isOwner, pj ? JSON.stringify(pj) : null, now()]);
     logAudit(req.user, 'user.add', `إضافة مستخدم: ${name || u} (${u})`);
     res.json({ ok: true });
   } catch (e) { res.status(400).json({ error: 'الاسم مستخدم بالفعل' }); }
@@ -391,7 +514,11 @@ app.patch('/api/users/:id', auth, async (req, res) => {
     const sets = [], vals = []; let n = 1;
     const log = [];
     if (b.name != null && String(b.name).trim()) { sets.push(`name=$${n++}`); vals.push(String(b.name).trim()); log.push('الاسم'); }
-    if (b.role != null && !t.owner) { const r = b.role === 'owner' ? 'owner' : (b.role || 'cashier'); sets.push(`role=$${n++}`); vals.push(r); sets.push(`owner=$${n++}`); vals.push(r === 'owner'); log.push('الدور'); }
+    if (b.role != null && !t.owner) {
+      const r = String(b.role || 'cashier');
+      if (!validRole(r)) return res.status(400).json({ error: 'الدور ده مش موجود' });
+      if (r !== t.role) { sets.push(`role=$${n++}`); vals.push(r); sets.push(`owner=$${n++}`); vals.push(r === 'owner'); log.push('الدور: ' + (r === 'owner' ? 'المالك' : r === 'custom' ? 'مخصص' : ROLES.get(r).name)); }
+    }
     if (b.perms != null && !t.owner) { const pj = cleanPerms(b.perms); sets.push(`perms=$${n++}`); vals.push(pj ? JSON.stringify(pj) : null); log.push('الصلاحيات'); }
     if (b.disabled != null) {
       if (t.owner && b.disabled) return res.status(400).json({ error: 'لا يمكن تعطيل المالك' });
@@ -425,6 +552,55 @@ app.delete('/api/users/:id', auth, async (req, res) => {
     await pool.query('DELETE FROM sessions WHERE user_id=$1', [id]).catch(() => {});
     await pool.query('DELETE FROM users WHERE id=$1', [id]);
     logAudit(req.user, 'user.del', `حذف مستخدم: ${t.name || t.username}`);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: 'تعذّر الحذف' }); }
+});
+
+/* ---- الأدوار (للمالك بس) ---- */
+function roleBody(b, cur) {
+  const name = b.name != null ? String(b.name).trim().slice(0, 40) : cur && cur.name;
+  if (!name) return { err: 'اكتب اسم الدور' };
+  const perms = b.perms != null ? cleanKeys(b.perms) : cur ? cur.perms : [];
+  if (!perms.length) return { err: 'اختار شاشة واحدة على الأقل' };
+  return { name, perms, cost: b.cost != null ? !!b.cost : !!(cur && cur.cost) };
+}
+app.get('/api/roles', auth, async (req, res) => {
+  if (!req.user.owner) return res.status(403).json({ error: 'للمالك فقط' });
+  try {
+    const cnt = {}; (await pool.query('SELECT role, count(*)::int n FROM users WHERE NOT owner GROUP BY role')).rows.forEach(r => { cnt[r.role] = r.n; });
+    res.json({ screens: SCREEN_KEYS, roles: [...ROLES.values()].map(r => ({ ...r, users: cnt[r.id] || 0 })), custom: cnt.custom || 0 });
+  } catch (e) { res.status(500).json({ error: 'roles' }); }
+});
+app.post('/api/roles', auth, async (req, res) => {
+  if (!req.user.owner) return res.status(403).json({ error: 'للمالك فقط' });
+  const r = roleBody(req.body || {}); if (r.err) return res.status(400).json({ error: r.err });
+  if ([...ROLES.values()].some(x => x.name === r.name)) return res.status(400).json({ error: 'فيه دور بنفس الاسم' });
+  try {
+    const id = uidGen('r_').toLowerCase().replace(/[^a-z0-9_]/g, '');
+    await pool.query('INSERT INTO roles(id,name,perms,cost,builtin,sort,updated_at) VALUES($1,$2,$3,$4,false,100,$5)', [id, r.name, JSON.stringify(r.perms), r.cost, now()]);
+    await loadRoles(); logAudit(req.user, 'role.add', `دور جديد: ${r.name}`);
+    res.json({ ok: true, id });
+  } catch (e) { res.status(500).json({ error: 'تعذّر الحفظ' }); }
+});
+app.patch('/api/roles/:id', auth, async (req, res) => {
+  if (!req.user.owner) return res.status(403).json({ error: 'للمالك فقط' });
+  const cur = ROLES.get(String(req.params.id)); if (!cur) return res.status(404).json({ error: 'الدور مش موجود' });
+  const r = roleBody(req.body || {}, cur); if (r.err) return res.status(400).json({ error: r.err });
+  if ([...ROLES.values()].some(x => x.id !== cur.id && x.name === r.name)) return res.status(400).json({ error: 'فيه دور بنفس الاسم' });
+  try {
+    await pool.query('UPDATE roles SET name=$2, perms=$3, cost=$4, updated_at=$5 WHERE id=$1', [cur.id, r.name, JSON.stringify(r.perms), r.cost, now()]);
+    await loadRoles(); logAudit(req.user, 'role.edit', `تعديل دور: ${r.name}`);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: 'تعذّر الحفظ' }); }
+});
+app.delete('/api/roles/:id', auth, async (req, res) => {
+  if (!req.user.owner) return res.status(403).json({ error: 'للمالك فقط' });
+  const cur = ROLES.get(String(req.params.id)); if (!cur) return res.status(404).json({ error: 'الدور مش موجود' });
+  try {
+    const n = (await pool.query('SELECT count(*)::int n FROM users WHERE role=$1 AND NOT owner', [cur.id])).rows[0].n;
+    if (n) return res.status(400).json({ error: `فيه ${n} مستخدم على الدور ده. انقلهم لدور تاني الأول.` });
+    await pool.query('DELETE FROM roles WHERE id=$1', [cur.id]);
+    await loadRoles(); logAudit(req.user, 'role.del', `حذف دور: ${cur.name}`);
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: 'تعذّر الحذف' }); }
 });
@@ -651,7 +827,8 @@ app.get('/api/items', auth, async (req, res) => {
     const lim = Math.min(300, Math.max(1, parseInt(req.query.limit, 10) || 100));
     const off = Math.max(0, parseInt(req.query.offset, 10) || 0);
     const numq = k => { const v = req.query[k]; return (v != null && v !== '' && !isNaN(+v)) ? +v : null; };
-    const sort = String(req.query.sort || '');
+    let sort = String(req.query.sort || '');
+    if (sort === 'costval' && !access(req.user).cost) sort = 'sellval_desc'; // الترتيب بالتكلفة بيكشفها
     const o = { lim, off, low: req.query.low === '1', instock: req.query.instock === '1', outstock: req.query.outstock === '1',
       minp: numq('minp'), maxp: numq('maxp'), cat: req.query.cat || null, sort };
     const rows = ['sold', 'lastsold', 'costval'].includes(sort) ? await itemsByStats(req.query.q, o) : await searchItems(req.query.q, o);
@@ -844,6 +1021,20 @@ app.get('/api/po', auth, async (_req, res) => {
 });
 
 // إنشاء/تعديل أمر شراء (status: draft | pending)
+/* آخر تكلفة شرا لكل صنف (من فواتير الشرا المتزامنة، ولو مفيش: متوسط التكلفة) → { itm: cost } */
+async function lastCosts(itms) {
+  const ids = [...new Set(itms.map(n => parseInt(n, 10)).filter(n => n > 0))].map(n => 'gen_' + n);
+  if (!ids.length) return {};
+  const { rows } = await pool.query(`
+    WITH it AS (SELECT id, data->>'name' AS name FROM docs WHERE col='items' AND id = ANY($1)),
+    lp AS (SELECT DISTINCT ON (x->>'name') x->>'name' AS name, NULLIF(x->>'cost','')::numeric AS cost
+           FROM docs d, jsonb_array_elements(CASE WHEN jsonb_typeof(d.data->'lines')='array' THEN d.data->'lines' ELSE '[]'::jsonb END) x
+           WHERE d.col='gpur' AND NOT d.deleted AND x->>'name' IN (SELECT name FROM it)
+           ORDER BY x->>'name', COALESCE(NULLIF(d.data->>'ts','')::bigint,0) DESC)
+    SELECT it.id, COALESCE(lp.cost, NULLIF(s.data->>'avg_cost','')::numeric, 0) AS cost
+    FROM it LEFT JOIN lp ON lp.name = it.name LEFT JOIN docs s ON s.col='istats' AND s.id = it.id`, [ids]);
+  const o = {}; rows.forEach(r => { o[r.id.replace('gen_', '')] = +r.cost || 0; }); return o;
+}
 app.post('/api/po', auth, async (req, res) => {
   try {
     const b = req.body || {};
@@ -854,6 +1045,11 @@ app.post('/api/po', auth, async (req, res) => {
     })) : [];
     if (!lines.length) return res.status(400).json({ error: 'لا توجد أصناف' });
     if (!b.vendor_id) return res.status(400).json({ error: 'اختر المورد' });
+    // اللي مابيشوفش التكلفة: أي صنف من غير سعر شرا بياخد آخر تكلفة له، عشان أمر الشراء مايروحش Genius بأسعار صفر
+    if (!access(req.user).cost && lines.some(l => !(l.price > 0))) {
+      const lc = await lastCosts(lines.filter(l => !(l.price > 0)).map(l => l.itm));
+      lines.forEach(l => { if (!(l.price > 0)) l.price = Math.round((lc[l.itm] || 0) * 100) / 100; });
+    }
     const status = b.status === 'pending' ? 'pending' : 'draft';
     const total = lines.reduce((s, l) => s + l.qty * l.price, 0);
     const data = {
