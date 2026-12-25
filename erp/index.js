@@ -1347,35 +1347,85 @@ app.get('/api/shifts', auth, async (req, res) => {
   } catch (e) { res.status(500).json({ error: 'shifts', detail: e.message }); }
 });
 
-// كارت الصنف — حركة صنف واحد (وارد من الشرا + منصرف من البيع)
+// معدل السحب بالعلبة: الرصيد في Genius بالعلبة، لكن سطر البيع ممكن يكون بالوحدة الصغرى (أمبول/شريط) بسعرها.
+// groups = [{ unit: سعر السطر, qty, last: آخر تاريخ }] — بنستنتج عدد الوحدات في العلبة من سعر العلبة ÷ سعر السطر في أحدث البيع،
+// (recent = أسعار بيع آخر ٩٠ يوم، عشان الفترات القديمة ماتتقاسش على سعر النهاردة)، وكل سطر بيتحسب بأقرب وحدة لسعره (فالأسعار القديمة قبل الزيادة تتحسب صح برضه). تقريبي.
+function packQty(groups, sell, recent) {
+  const tot = groups.reduce((a, g) => a + g.qty, 0);
+  if (!(sell > 0)) return { qty: tot, mixed: false };
+  const src = recent && recent.length ? recent : groups;
+  const newest = src.reduce((a, g) => (g.last > a ? g.last : a), '');
+  const cut = newest ? new Date(Date.parse(newest) - 45 * 864e5).toISOString().slice(0, 10) : '';
+  const F = [1];
+  for (const g of src) {
+    if (!(g.unit > 0) || g.last < cut) continue;
+    const x = sell / g.unit, n = Math.round(x);
+    if (n >= 2 && n <= 1000 && Math.abs(x - n) / n < 0.015 && !F.includes(n)) F.push(n);
+  }
+  let qty = 0;
+  for (const g of groups) {
+    let f = 1;
+    if (g.unit > 0) { const d = n => Math.abs(Math.log(sell / n / g.unit)); for (const n of F) if (d(n) < d(f)) f = n; }
+    qty += g.qty / f;
+  }
+  return { qty, mixed: F.length > 1 };
+}
+
+// كارت الصنف — حركة صنف واحد (وارد من الشرا + منصرف من البيع) لأي فترة: from/to أو آخر days يوم + معدلات السحب في الفترة
 app.get('/api/stock-card', auth, async (req, res) => {
   try {
     const name = String(req.query.name || '').trim();
     if (!name) return res.json({ movements: [], summary: {} });
+    const isDay = x => /^\d{4}-\d{2}-\d{2}$/.test(x) && !isNaN(Date.parse(x)) && new Date(x).toISOString().slice(0, 10) === x;
+    const shift = (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10);
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(new Date());
     const days = Math.min(1095, Math.max(1, parseInt(req.query.days, 10) || 180));
+    let to = isDay(String(req.query.to || '')) ? String(req.query.to) : today;
+    let from = isDay(String(req.query.from || '')) ? String(req.query.from) : shift(to, -(days - 1));
+    if (from > to) [from, to] = [to, from];
+    if (to > today) to = today;
+    if (from > to) from = to;
     const LINES = c => `jsonb_array_elements(CASE WHEN jsonb_typeof(${c}.data->'lines')='array' THEN ${c}.data->'lines' ELSE '[]'::jsonb END)`;
-    const fromDate = `to_char(now() - ($2::int * interval '1 day'),'YYYY-MM-DD')`;
-    const { rows } = await pool.query(
-      `SELECT * FROM (
+    const IN_RANGE = `(d.data->>'date') >= $2 AND (d.data->>'date') < $3`; // $3 = اليوم اللي بعد النهاية
+    const MOVES = `
          SELECT COALESCE((d.data->>'ts')::bigint,0) AS ts, d.data->>'date' AS date, d.data->>'no' AS no,
                 COALESCE(d.data->>'customer','') AS party, 'out' AS typ,
                 (l->>'qty')::numeric AS qty, COALESCE((l->>'price')::numeric,0) AS unit
          FROM docs d, ${LINES('d')} l
-         WHERE d.col='sales' AND NOT d.deleted AND l->>'name'=$1 AND (d.data->>'date') >= ${fromDate}
+         WHERE d.col='sales' AND NOT d.deleted AND l->>'name'=$1 AND ${IN_RANGE}
          UNION ALL
          SELECT COALESCE((d.data->>'ts')::bigint,0) AS ts, d.data->>'date' AS date, d.data->>'no' AS no,
                 COALESCE(d.data->>'vendor','') AS party, 'in' AS typ,
                 (l->>'qty')::numeric AS qty, COALESCE((l->>'cost')::numeric,0) AS unit
          FROM docs d, ${LINES('d')} l
-         WHERE d.col='gpur' AND NOT d.deleted AND l->>'name'=$1 AND (d.data->>'date') >= ${fromDate}
-       ) m ORDER BY ts DESC LIMIT 1000`, [name, days]);
-    const it = await pool.query(`SELECT data->>'stock' stock, data->>'sell' sell FROM docs WHERE col='items' AND NOT deleted AND data->>'name'=$1 LIMIT 1`, [name]);
-    let inQ = 0, outQ = 0, inV = 0, outV = 0;
-    rows.forEach(r => { const q = +r.qty || 0, v = q * (+r.unit || 0); if (r.typ === 'in') { inQ += q; inV += v; } else { outQ += q; outV += v; } });
-    const rnd = x => Math.round(x * 100) / 100;
+         WHERE d.col='gpur' AND NOT d.deleted AND l->>'name'=$1 AND ${IN_RANGE}
+`;
+    const args = [name, from, shift(to, 1)];
+    // القايمة بتعرض آخر ١٠٠٠ حركة، لكن الإجماليات والمعدلات بتتحسب من كل حركات الفترة
+    const [list, agg, it, first, rec] = await Promise.all([
+      pool.query(`SELECT * FROM (${MOVES}) m ORDER BY ts DESC LIMIT 1000`, args),
+      pool.query(`SELECT typ, unit, SUM(COALESCE(qty,0)) qty, count(*)::int n, left(max(date),10) AS last FROM (${MOVES}) m GROUP BY typ, unit`, args),
+      pool.query(`SELECT data->>'stock' stock, data->>'sell' sell FROM docs WHERE col='items' AND NOT deleted AND data->>'name'=$1 LIMIT 1`, [name]),
+      memo('sales_first_day', 600000, async () => (await pool.query(`SELECT left(min(data->>'date'),10) d FROM docs WHERE col='sales' AND NOT deleted AND data->>'date' > '2000'`)).rows[0].d || ''),
+      pool.query(`SELECT unit, left(max(date),10) AS last FROM (${MOVES}) m WHERE typ='out' GROUP BY unit`, [name, shift(today, -90), shift(today, 1)]),
+    ]);
+    const rows = list.rows, item = it.rows[0] || null;
+    let inQ = 0, outQ = 0, inV = 0, outV = 0, total = 0; const outG = [];
+    agg.rows.forEach(r => {
+      const q = +r.qty || 0, u = +r.unit || 0; total += r.n;
+      if (r.typ === 'in') { inQ += q; inV += q * u; } else { outQ += q; outV += q * u; outG.push({ unit: u, qty: q, last: r.last || '' }); }
+    });
+    const rnd = x => Math.round(x * 100) / 100, rnd3 = x => Math.round(x * 1000) / 1000;
+    // لو الفترة بتبدأ قبل أول فاتورة متزامنة، المعدل يتقسم على الأيام اللي فيها بيانات بس
+    const dataFrom = first && first > from && first <= to ? first : from;
+    const nDays = Math.round((Date.parse(to) - Date.parse(dataFrom)) / 864e5) + 1;
+    const stock = item ? (+item.stock || 0) : null, sell = item ? (+item.sell || 0) : null;
+    const pk = packQty(outG, sell, rec.rows.map(r => ({ unit: +r.unit || 0, last: r.last || '' }))), daily = pk.qty / nDays;
     res.json({
-      name, movements: rows.map(r => ({ ts: Number(r.ts), date: r.date, no: r.no, party: r.party, typ: r.typ, qty: +r.qty || 0, unit: +r.unit || 0, value: rnd((+r.qty || 0) * (+r.unit || 0)) })),
-      summary: { in_qty: rnd(inQ), out_qty: rnd(outQ), in_value: rnd(inV), out_value: rnd(outV), stock: it.rows[0] ? (+it.rows[0].stock || 0) : null, sell: it.rows[0] ? (+it.rows[0].sell || 0) : null },
+      name, from, to, total, movements: rows.map(r => ({ ts: Number(r.ts), date: r.date, no: r.no, party: r.party, typ: r.typ, qty: +r.qty || 0, unit: +r.unit || 0, value: rnd((+r.qty || 0) * (+r.unit || 0)) })),
+      summary: { in_qty: rnd(inQ), out_qty: rnd(outQ), in_value: rnd(inV), out_value: rnd(outV), stock, sell },
+      rate: { days: nDays, data_from: dataFrom, qty: rnd(pk.qty), mixed: pk.mixed, daily: rnd3(daily), weekly: rnd(daily * 7), monthly: rnd(daily * 30),
+        cover: daily > 0 && stock != null ? Math.max(0, Math.round(stock / daily)) : null },
     });
   } catch (e) { res.status(500).json({ error: 'stock-card', detail: e.message }); }
 });

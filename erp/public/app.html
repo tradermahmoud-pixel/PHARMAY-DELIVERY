@@ -2758,7 +2758,7 @@ function empDel(id){const e=get('employees',id);confirmDel(`حذف «${esc(e.nam
 
 /* ---------- Users (owner) ---------- */
 /* ---------- حركة الأصناف (كارت الصنف) ---------- */
-let scName='', scDays=180, scData=null, scReq=0, scResults=null, scSearchReq=0;
+let scName='', scDays=180, scFrom='', scTo='', scData=null, scReq=0, scResults=null, scSearchReq=0;
 function vStockCard(v){
   v.innerHTML=`<div class="sbar"><div class="search" style="min-width:260px;flex:1;max-width:460px">${icon('search')}<input id="scq" placeholder="اكتب اسم الصنف لعرض حركته…" value="${esc(scName)}" autocomplete="off"></div></div>
   <div id="scPick"></div><div id="scBody"></div>`;
@@ -2776,22 +2776,45 @@ function scSearch(t){
   }).catch(()=>{});
 }
 function scPick(name){scName=name;scData=null;const q=$('#scq');if(q)q.value=name;const pk=$('#scPick');if(pk)pk.innerHTML='';loadStockCard();}
+function scPreset(n){n=Math.min(1095,Math.max(1,Math.round(+n)||0));scDays=n;scFrom=scTo='';loadStockCard();}
+function scRange(){
+  const f=$('#scFrom').value,t=$('#scTo').value;
+  if(!f||!t)return toast('اختار تاريخ البداية والنهاية','err');
+  if(f>t)return toast('تاريخ البداية بعد تاريخ النهاية','err');
+  scDays=0;scFrom=f;scTo=t;loadStockCard();
+}
 function loadStockCard(){
   const my=++scReq;const b=$('#scBody');if(b)b.innerHTML=`<div class="empty">${icon('move',44)}<div>بحمّل حركة الصنف…</div></div>`;
-  fetch((window.__BASE__||'')+'/api/stock-card?name='+encodeURIComponent(scName)+'&days='+scDays,{credentials:'same-origin'}).then(r=>r.ok?r.json():null).then(j=>{if(my!==scReq)return;scData=j||{movements:[],summary:{}};if(route==='stockcard')renderStockCard();}).catch(()=>{if(my===scReq){scData={movements:[],summary:{}};renderStockCard();}});
+  fetch((window.__BASE__||'')+'/api/stock-card?name='+encodeURIComponent(scName)+(scDays?'&from='+repDay(scDays-1)+'&to='+repDay(0):'&from='+scFrom+'&to='+scTo),{credentials:'same-origin'}).then(r=>r.ok?r.json():null).then(j=>{if(my!==scReq)return;scData=j||{movements:[],summary:{}};if(route==='stockcard')renderStockCard();}).catch(()=>{if(my===scReq){scData={movements:[],summary:{}};renderStockCard();}});
 }
 function renderStockCard(){
   const b=$('#scBody');if(!b)return;const j=scData;if(!j)return;
   const s=j.summary||{}, mv=j.movements||[];
-  const DS=[[90,'٣ شهور'],[180,'٦ شهور'],[365,'سنة'],[1095,'٣ سنين']];
+  const DS=[[7,'أسبوع'],[30,'شهر'],[90,'٣ شهور'],[180,'٦ شهور'],[365,'سنة'],[1095,'٣ سنين']];
+  const R=j.rate, f0=scDays?repDay(scDays-1):scFrom, t0=scDays?repDay(0):scTo, isP=DS.some(d=>d[0]===scDays);
   b.innerHTML=`<div class="sbar" style="flex-wrap:wrap;gap:8px"><h2 style="margin:0;font-size:16px">${icon('move')} ${esc(scName)}</h2><div class="sp" style="flex:1"></div>
-    <div class="seg">${DS.map(d=>`<button class="${scDays===d[0]?'on':''}" onclick="scDays=${d[0]};loadStockCard()">${d[1]}</button>`).join('')}</div></div>
+    <div class="seg">${DS.map(d=>`<button class="${scDays===d[0]?'on':''}" onclick="scPreset(${d[0]})" style="white-space:nowrap;padding:9px 12px">${d[1]}</button>`).join('')}</div></div>
+  <div class="sbar" style="flex-wrap:wrap;gap:8px;align-items:flex-end">
+    <label class="fld" style="margin:0"><span>من</span><input type="date" id="scFrom" value="${esc(f0)}" max="${repDay(0)}" onkeydown="if(event.key==='Enter')scRange()" style="width:auto"></label>
+    <label class="fld" style="margin:0"><span>إلى</span><input type="date" id="scTo" value="${esc(t0)}" max="${repDay(0)}" onkeydown="if(event.key==='Enter')scRange()" style="width:auto"></label>
+    <button class="btn pri sm" onclick="scRange()">${icon('search')} عرض الفترة</button>
+    <label class="fld" style="margin:0"><span>أو آخر كام يوم</span><input type="number" id="scN" min="1" max="1095" inputmode="numeric" placeholder="مثلًا 45" value="${scDays&&!isP?scDays:''}" onchange="if(+this.value>0)scPreset(this.value)" style="width:120px"></label>
+  </div>
   <div class="kpis" style="grid-template-columns:repeat(auto-fill,minmax(160px,1fr));margin-bottom:12px">
     <div class="kpi accent"><div class="t">${icon('box')} الرصيد الحالي</div><div class="v">${s.stock==null?'—':num(s.stock)}</div><div class="s">سعر البيع ${s.sell==null?'—':moneyp(s.sell)}</div></div>
     <div class="kpi"><div class="t">↙ وارد (شرا)</div><div class="v" style="color:var(--ok)">${num(s.in_qty)}</div><div class="s">${moneyp(s.in_value)}</div></div>
     <div class="kpi"><div class="t">↗ منصرف (بيع)</div><div class="v" style="color:var(--danger)">${num(s.out_qty)}</div><div class="s">${moneyp(s.out_value)}</div></div>
     <div class="kpi"><div class="t">صافي الحركة</div><div class="v">${num((+s.in_qty||0)-(+s.out_qty||0))}</div></div>
   </div>
+  ${R?`<div class="card" style="margin-bottom:12px;padding:14px"><div style="font-weight:700;margin-bottom:10px">${icon('chart')} معدل السحب في الفترة${R.mixed?' (بالعلبة)':''} <span style="font-weight:400;color:var(--muted);font-size:12.5px">· ${num(R.days)} يوم</span></div>
+  <div class="kpis" style="grid-template-columns:repeat(auto-fill,minmax(130px,1fr));margin:0">
+    <div class="kpi"><div class="t">في اليوم</div><div class="v">${num(R.daily)}</div></div>
+    <div class="kpi"><div class="t">في الأسبوع</div><div class="v">${num(R.weekly)}</div></div>
+    <div class="kpi"><div class="t">في الشهر</div><div class="v">${num(R.monthly)}</div><div class="s">٣٠ يوم</div></div>
+    <div class="kpi"><div class="t">الرصيد يكفي</div><div class="v" style="${R.cover!=null&&R.cover<=7?'color:var(--danger)':''}">${R.cover==null?'—':num(R.cover)+' يوم'}</div></div>
+  </div>
+  ${R.mixed?`<p style="color:var(--muted);font-size:12px;margin:10px 0 0">الصنف بيتباع بالعلبة وبالوحدة: إجمالي المنصرف يساوي حوالي ${num(R.qty)} علبة (محسوبة من سعر كل سطر).</p>`:''}
+  ${R.data_from>j.from?`<p style="color:var(--muted);font-size:12px;margin:10px 0 0">فواتير البيع المتاحة بتبدأ من ${esc(R.data_from)}، فالمعدل محسوب من اليوم ده.</p>`:''}</div>`:''}
   <div class="card"><div class="tbl-wrap"><table class="tbl">
     <thead><tr><th>التاريخ</th><th>الحركة</th><th>المستند</th><th>الطرف</th><th>الكمية</th><th>السعر</th><th>القيمة</th></tr></thead>
     <tbody>${mv.length?mv.map(m=>`<tr>
@@ -2803,7 +2826,7 @@ function renderStockCard(){
       <td class="num">${moneyp(m.unit)}</td>
       <td class="num">${moneyp(m.value)}</td>
     </tr>`).join(''):`<tr><td colspan=7><div class="empty">${icon('move',44)}<div>لا حركة على الصنف في الفترة</div></div></td></tr>`}</tbody>
-  </table></div></div>`;
+  </table></div>${j.total>mv.length?`<p style="color:var(--muted);font-size:12px;margin-top:8px">معروض آخر ${num(mv.length)} حركة من ${num(j.total)} · الإجماليات والمعدلات محسوبة من كل الحركات</p>`:''}</div>`;
 }
 
 /* ---------- الحسابات الختامية ---------- */
