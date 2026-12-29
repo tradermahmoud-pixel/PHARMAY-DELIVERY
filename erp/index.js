@@ -123,6 +123,10 @@ async function migrate() {
     `CREATE INDEX IF NOT EXISTS docs_sall_pat ON docs (sall text_pattern_ops) WHERE col='items' AND NOT deleted`,
     `CREATE INDEX IF NOT EXISTS docs_sname_trgm ON docs USING gin (sname gin_trgm_ops) WHERE col='items' AND NOT deleted`,
     `CREATE INDEX IF NOT EXISTS docs_sall_trgm ON docs USING gin (sall gin_trgm_ops) WHERE col='items' AND NOT deleted`,
+    // مطابقة الباركود بالظبط (القارئ/الكاميرا) والباركودات المربوطة يدويًا
+    `CREATE INDEX IF NOT EXISTS docs_items_bc ON docs ((data->>'barcode')) WHERE col='items' AND NOT deleted`,
+    `CREATE INDEX IF NOT EXISTS docs_items_serial ON docs ((data->>'serial')) WHERE col='items' AND NOT deleted`,
+    `CREATE INDEX IF NOT EXISTS docs_bcmap_item ON docs ((data->>'item')) WHERE col='bcmap' AND NOT deleted`,
     // بحث العملاء (اسم/هاتف)
     `CREATE INDEX IF NOT EXISTS docs_cust_n ON docs USING gin ((${normSql("COALESCE(data->>'name','')||' '||COALESCE(data->>'phone','')")}) gin_trgm_ops) WHERE col='customers' AND NOT deleted`,
     // الفواتير/المبيعات بالتاريخ (ملخّص لوحة التحكم + شاشة الفواتير)
@@ -271,7 +275,7 @@ app.get('/api/sync', auth, async (req, res) => {
   const since = parseInt(req.query.since, 10) || 0;
   // الفواتير والأصناف مش بتتزامن للعميل (كتير جدًا) — بتتقرى من endpoints مخصصة عشان الأداء
   const { rows } = await pool.query(
-    "SELECT col,id,data,deleted,seq FROM docs WHERE seq>$1 AND col NOT IN ('sales','items','customers','istats','attendance','gpur','fin_daily','sret','pret','vled','cled','cheques','gcash','gdrawers','gacct','gshifts','po','vital','gtreasury','gexpcats','gsalaries','gcashout') ORDER BY seq LIMIT 20000", [since]);
+    "SELECT col,id,data,deleted,seq FROM docs WHERE seq>$1 AND col NOT IN ('sales','items','customers','istats','attendance','gpur','fin_daily','sret','pret','vled','cled','cheques','gcash','gdrawers','gacct','gshifts','po','vital','gtreasury','gexpcats','gsalaries','gcashout','bcmap') ORDER BY seq LIMIT 20000", [since]);
   let seq = since;
   const okCol = c => !READ_PERMS[c] || can(req.user, READ_PERMS[c]); // المجموعات اللي مش من شاشاته مابتوصلّوش
   const docs = [];
@@ -350,6 +354,7 @@ const ROUTE_PERMS = {
   '/api/delivery-orders': ['delivery'], '/api/delivery-status': ['delivery'], '/api/drivers': ['delivery'], '/api/delivery-assign': ['delivery'],
   '/api/items-search': ['pos', 'items', 'stockcard', 'purch', 'returns', 'invoices'],
   '/api/items': ['items'],
+  '/api/barcode': ['pos', 'items', 'stockcard', 'purch', 'returns', 'invoices'],
   '/api/items-sell': ['purch'], '/api/purchase-suggest': ['purch'], '/api/match-invoice': ['purch'], '/api/vital': ['purch'],
   '/api/po': ['purch'], '/api/po/:id': ['purch'], '/api/purchases': ['purch'],
   '/api/consumption': ['purch', 'items'], '/api/dead-stock': ['purch', 'items'],
@@ -769,6 +774,72 @@ const ITEM_SORTS = {
   sellval_desc: `({STOCK}*{SELL}) DESC`,
   serial: `COALESCE(NULLIF(data->>'serial','')::numeric,0) ASC`,
 };
+/* ---- الباركود: مطابقة بالظبط + باركودات مربوطة يدويًا ----
+   المزامنة مع Genius بتستبدل بيانات الصنف كلها، فالباركود اللي بيتربط من هنا بيتحفظ في مجموعة لوحده
+   (col='bcmap'، id=الباركود، data={item,name,by,at}) والمزامنة مابتلمسهاش. */
+function bcClean(v) { return String(v == null ? '' : v).replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[\s\u200e\u200f]/g, ''); }
+const bcValid = c => /^[\x21-\x7e]{4,64}$/.test(c);
+// نفس الباركود ممكن يتقري UPC-A (١٢ رقم) أو EAN-13 بصفر في الأول
+function bcVariants(c) { const out = [c]; if (/^\d{12}$/.test(c)) out.push('0' + c); else if (/^0\d{12}$/.test(c)) out.push(c.slice(1)); return out; }
+async function linkedItemIds(raw) {
+  const c = bcClean(raw); if (!bcValid(c)) return [];
+  return (await pool.query(`SELECT DISTINCT data->>'item' AS item FROM docs WHERE col='bcmap' AND NOT deleted AND id = ANY($1)`, [bcVariants(c)])).rows.map(r => r.item);
+}
+// الأصناف اللي الباركود ده بتاعها بالظبط (من Genius أو مربوط يدويًا)
+async function itemsByBarcode(code, q = pool) {
+  const v = bcVariants(code);
+  return (await q.query(`SELECT id, data FROM docs WHERE col='items' AND NOT deleted AND (data->>'barcode' = ANY($1)
+      OR id IN (SELECT data->>'item' FROM docs WHERE col='bcmap' AND NOT deleted AND id = ANY($1))) ORDER BY data->>'name' LIMIT 20`, [v])).rows;
+}
+app.get('/api/barcode', auth, async (req, res) => {
+  try {
+    if (req.query.item) { // الباركودات المربوطة يدويًا على صنف
+      const { rows } = await pool.query(`SELECT id FROM docs WHERE col='bcmap' AND NOT deleted AND data->>'item'=$1 ORDER BY id`, [String(req.query.item)]);
+      return res.json({ codes: rows.map(r => r.id) });
+    }
+    const code = bcClean(req.query.code);
+    if (!code) return res.status(400).json({ error: 'الباركود فاضي' });
+    let rows = await itemsByBarcode(code), by = 'barcode';
+    if (!rows.length) { rows = (await pool.query(`SELECT id, data FROM docs WHERE col='items' AND NOT deleted AND data->>'serial'=$1 LIMIT 5`, [code])).rows; by = 'serial'; }
+    res.json({ code, by: rows.length ? by : '', items: rows.map(r => Object.assign({ id: r.id }, r.data)) });
+  } catch (e) { res.status(500).json({ error: 'barcode', detail: e.message }); }
+});
+const canLinkBarcode = u => can(u, ['pos', 'items', 'purch']);
+app.post('/api/barcode', auth, async (req, res) => {
+  if (!canLinkBarcode(req.user)) return res.status(403).json({ error: 'مش مسموح لك تربط باركود', code: 'forbidden' });
+  const code = bcClean(req.body && req.body.code), item = String((req.body && req.body.item) || '');
+  if (!bcValid(code) || !item) return res.status(400).json({ error: 'الباركود مش صحيح' });
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    // جهازين بيربطوا نفس الباركود في نفس اللحظة: واحد بس يعدّي
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['bcmap:' + bcVariants(code).sort()[0]]);
+    const it = (await client.query(`SELECT id, data FROM docs WHERE col='items' AND NOT deleted AND id=$1`, [item])).rows[0];
+    if (!it) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'الصنف مش موجود' }); }
+    const have = await itemsByBarcode(code, client);
+    const other = have.find(r => r.id !== item);
+    if (other) { await client.query('ROLLBACK'); return res.status(409).json({ error: 'الباركود ده متسجّل على: ' + (other.data.name || other.id) }); }
+    if (!have.length) {
+      await client.query(
+        `INSERT INTO docs(col,id,data,deleted,seq,updated_at,updated_by) VALUES('bcmap',$1,$2,false,nextval('doc_seq'),$3,$4)
+         ON CONFLICT (col,id) DO UPDATE SET data=EXCLUDED.data, deleted=false, seq=nextval('doc_seq'), updated_at=$3, updated_by=$4`,
+        [code, { item, name: it.data.name || '', by: req.user.name || '', at: now() }, now(), req.user.id]);
+    }
+    await client.query('COMMIT');
+    if (!have.length) logAudit(req.user, 'write', `ربط باركود ${code} بالصنف: ${it.data.name || item}`);
+    res.json({ ok: true, code, item: Object.assign({ id: it.id }, it.data) });
+  } catch (e) { await client.query('ROLLBACK').catch(() => {}); res.status(500).json({ error: 'مقدرتش أحفظ الباركود', detail: e.message }); }
+  finally { client.release(); }
+});
+app.delete('/api/barcode', auth, async (req, res) => {
+  if (!canLinkBarcode(req.user)) return res.status(403).json({ error: 'مش مسموح لك تفك باركود', code: 'forbidden' });
+  try {
+    const code = bcClean(req.query.code);
+    const r = await pool.query(`UPDATE docs SET deleted=true, seq=nextval('doc_seq'), updated_at=$2, updated_by=$3 WHERE col='bcmap' AND id=$1 AND NOT deleted RETURNING data->>'name' AS name`, [code, now(), req.user.id]);
+    if (r.rowCount) logAudit(req.user, 'write', `فك باركود ${code} من الصنف: ${r.rows[0].name || ''}`);
+    res.json({ ok: true, removed: r.rowCount });
+  } catch (e) { res.status(500).json({ error: 'barcode', detail: e.message }); }
+});
 async function searchItems(raw, o) {
   const lim = o.lim, off = o.off || 0;
   const SN = SCOLS ? 'sname' : NAME_NORM_SQL, SA = SCOLS ? 'sall' : AR_NORM_SQL;
@@ -788,7 +859,9 @@ async function searchItems(raw, o) {
   // ترتيب «الاسم» مع كلمة بحث = الأقرب للبحث الأول (زي نقطة البيع). أي ترتيب تاني بيتطبّق زي ما هو.
   const explicit = !!(o.sort && ITEM_SORTS[o.sort]) && !(o.sort === 'name' && toks.length);
   if (toks.length) {
-    matchCond = ' AND ' + toks.map(t => `${SA} LIKE ${p('%' + t + '%')}`).join(' AND ');
+    matchCond = toks.map(t => `${SA} LIKE ${p('%' + t + '%')}`).join(' AND ');
+    const linked = await linkedItemIds(raw); // باركود مربوط يدويًا
+    matchCond = linked.length ? ` AND ((${matchCond}) OR id = ANY(${p(linked)}))` : ' AND ' + matchCond;
     // متغيرات الترتيب بتتضاف بس لو هتستخدم، وإلا Postgres بيرفض الاستعلام (could not determine data type of parameter)
     if (!explicit) {
       const wstart = toks.map(t => `(${SN} LIKE ${p(t + '%')} OR ${SN} LIKE ${p('% ' + t + '%')})`).join(' AND ');
@@ -811,7 +884,9 @@ async function itemsByStats(raw, o) {
   const P = []; const p = v => { P.push(v); return '$' + P.length; };
   const w = [`i.col='items'`, 'NOT i.deleted']; w._p = p;
   itemFilters(o, w, 'i.');
-  String(raw || '').trim().split(/\s+/).filter(Boolean).slice(0, 6).map(arNorm).filter(Boolean).forEach(t => w.push(`${SA} LIKE ${p('%' + t + '%')}`));
+  const tk = String(raw || '').trim().split(/\s+/).filter(Boolean).slice(0, 6).map(arNorm).filter(Boolean).map(t => `${SA} LIKE ${p('%' + t + '%')}`);
+  const linked = tk.length ? await linkedItemIds(raw) : [];
+  if (tk.length) w.push(linked.length ? `((${tk.join(' AND ')}) OR i.id = ANY(${p(linked)}))` : tk.join(' AND '));
   const ORD = o.sort === 'sold' ? `${Q30} DESC` : o.sort === 'costval' ? `(${STOCK}*${AVG}) DESC` : `s.data->>'last_sold' DESC`;
   const lp = p(o.lim), op = p(o.off || 0);
   return (await pool.query(`SELECT i.id, i.data FROM docs i JOIN docs s ON s.col='istats' AND s.id=i.id
